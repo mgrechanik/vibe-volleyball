@@ -1,0 +1,15 @@
+{
+  "name": "browser-game",
+  "version": "0.1.0",
+  "description": "Заготовка браузерной игры на чистом JS с тестами",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "test:watch": "node --test --watch",
+    "start": "node scripts/serve.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
