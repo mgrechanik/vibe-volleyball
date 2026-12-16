@@ -10,7 +10,47 @@
   <h1>Волейбол</h1>
   <!-- Размеры холста задаёт src/main.js из блока констант src/game.js -->
   <canvas id="game"></canvas>
-  <p class="hint">Подача: встаньте сбоку от мяча и прыгните с разбегом к сетке (↑ или пробел) — куда вы движетесь в момент касания, туда улетит мяч. Управление: ← → — движение, R — новая партия после победы. Партия до 11 очков с разницей минимум в 2.</p>
+  <p class="hint">
+    Подача: встаньте сбоку от мяча и прыгните с разбегом к сетке — куда вы
+    движетесь в момент касания, туда улетит мяч. Правый игрок: ← → и прыжок
+    ↑ или Пробел. Левый игрок: A D и прыжок W. Больше трёх касаний подряд
+    без передачи мяча сопернику — проигрыш очка. Партия до 11 очков с разницей
+    минимум в 2.
+  </p>
+
+  <!-- Окно «Новая игра»: открыто до старта партии и сразу после её завершения -->
+  <div id="new-game" class="modal">
+    <div class="modal__box" role="dialog" aria-modal="true" aria-labelledby="new-game-title">
+      <h2 id="new-game-title">Новая игра</h2>
+      <p id="result" class="modal__result" hidden></p>
+
+      <fieldset class="modal__group">
+        <legend>За кого играю</legend>
+        <label>
+          <input type="radio" name="side" value="left" checked />
+          Левый игрок (зелёный)
+        </label>
+        <label>
+          <input type="radio" name="side" value="right" />
+          Правый игрок (розовый)
+        </label>
+      </fieldset>
+
+      <fieldset class="modal__group">
+        <legend>Противник</legend>
+        <label>
+          <input type="radio" name="opponent" value="ai" checked />
+          Компьютер
+        </label>
+        <label>
+          <input type="radio" name="opponent" value="human" />
+          Человек
+        </label>
+      </fieldset>
+
+      <button id="start" type="button">Начать партию</button>
+    </div>
+  </div>
 
   <!-- Точка входа браузерной логики (рендер, ввод, игровой цикл) -->
   <script type="module" src="./src/main.js"></script>

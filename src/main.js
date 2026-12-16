@@ -11,32 +11,78 @@ canvas.height = PARAMS.COURT_H;
 
 const game = createGame();
 
+// ==== Окно «Новая игра» ====
+const modal = document.getElementById('new-game');
+const resultEl = document.getElementById('result');
+const startButton = document.getElementById('start');
+
+// Партия идёт только при закрытом окне.
+let running = false;
+
+/** Начинает новую партию с выбранными стороной и противником. */
+function startGame() {
+  const side = document.querySelector('input[name="side"]:checked').value;
+  const opponent = document.querySelector('input[name="opponent"]:checked').value;
+  const fresh = createGame(Date.now() % 2147483647, {}, {
+    mode: opponent === 'human' ? 'vs-human' : 'vs-ai',
+    humanSide: side,
+  });
+  Object.assign(game, fresh);
+  running = true;
+  keys.clear();
+  modal.hidden = true;
+  resultEl.hidden = true;
+  // Снимаем фокус с кнопки, чтобы Пробел во время партии её не нажимал.
+  startButton.blur();
+}
+
+/** Показывает итог завершённой партии и открывает окно «Новая игра». */
+function showResult() {
+  running = false;
+  const who = game.winner === 'left' ? 'левый' : 'правый';
+  resultEl.textContent = `Победил ${who} игрок. Счёт ${game.score.left} : ${game.score.right}.`;
+  resultEl.hidden = false;
+  modal.hidden = false;
+  startButton.focus();
+}
+
+startButton.addEventListener('click', startGame);
+
 // ==== Ввод ====
+// Работаем с event.code, а не с event.key: код клавиши не зависит от
+// раскладки (русская/английская) и регистра.
 const keys = new Set();
-const CONTROL_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', ' '];
+// Клавиши правого игрока: стрелки и Пробел; левого: A, D, W.
+const CONTROL_CODES = new Set([
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space',
+  'KeyA', 'KeyD', 'KeyW',
+]);
 
 addEventListener('keydown', (event) => {
-  if (CONTROL_KEYS.includes(event.key)) event.preventDefault();
-  if (event.repeat) return;
-  keys.add(event.key);
-  // Рестарт завершённой партии.
-  if (event.key.toLowerCase() === 'r' && game.phase === 'over') restart();
+  // Прокрутку страницы гасим только во время партии, чтобы в окне
+  // «Новая игра» Пробел и стрелки работали как обычно.
+  if (running && CONTROL_CODES.has(event.code)) event.preventDefault();
+  if (event.repeat || !running) return;
+  keys.add(event.code);
 });
-addEventListener('keyup', (event) => keys.delete(event.key));
+addEventListener('keyup', (event) => keys.delete(event.code));
 
-/** Снимок состояния клавиш левого игрока. */
-function readInput() {
+/** Снимок состояния клавиш левого игрока (A, D, W). */
+function readInputLeft() {
   return {
-    left: keys.has('ArrowLeft'),
-    right: keys.has('ArrowRight'),
-    jump: keys.has('ArrowUp') || keys.has(' '),
+    left: keys.has('KeyA'),
+    right: keys.has('KeyD'),
+    jump: keys.has('KeyW'),
   };
 }
 
-/** Начинает новую партию (новый seed для вариации подачи). */
-function restart() {
-  const fresh = createGame(Date.now() % 2147483647);
-  Object.assign(game, fresh);
+/** Снимок состояния клавиш правого игрока (стрелки, Пробел). */
+function readInputRight() {
+  return {
+    left: keys.has('ArrowLeft'),
+    right: keys.has('ArrowRight'),
+    jump: keys.has('ArrowUp') || keys.has('Space'),
+  };
 }
 
 // ==== Игровой цикл ====
@@ -48,7 +94,10 @@ function frame(now) {
   const dt = Math.min((now - last) / 1000, 1 / 30);
   last = now;
 
-  step(game, dt, readInput());
+  if (running) {
+    step(game, dt, readInputLeft(), readInputRight());
+    if (game.phase === 'over') showResult();
+  }
   draw();
 
   requestAnimationFrame(frame);
@@ -86,12 +135,6 @@ function draw() {
   ctx.font = '24px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(`${game.score.left} : ${game.score.right}`, COURT_W / 2, 36);
-
-  // Надпись победы.
-  if (game.phase === 'over') {
-    const who = game.winner === 'left' ? 'Вы победили!' : 'Победил ИИ.';
-    ctx.fillText(`${who} Нажмите R для новой партии.`, COURT_W / 2, 70);
-  }
 }
 
 /** Рисует игрока: вертикальная палка-тело и круг-голова на её конце. */

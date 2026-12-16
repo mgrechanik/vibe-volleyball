@@ -34,6 +34,7 @@ export const PARAMS = {
   // Правила счёта.
   WIN_SCORE: 11,         // очки для победы
   WIN_DIFF: 2,           // минимальная разница для победы
+  MAX_TOUCHES: 4,        // касание, на котором сторона проигрывает очко
 
   // Параметры ИИ.
   AI_DEADZONE: 4,        // мёртвая зона по x, px (чтобы не дёргаться)
@@ -51,12 +52,17 @@ export const PARAMS = {
  * @param {number} seed — seed PRNG для воспроизводимости (зарезервировано
  *   на будущее; текущая логика полностью детерминирована без случайностей).
  * @param {object} [overrides] — переопределения констант для тестов/подбора.
+ * @param {object} [options] — режим партии: `mode` ('vs-ai' | 'vs-human') и
+ *   `humanSide` ('left' | 'right') — сторона, которой управляет человек.
  */
-export function createGame(seed = 2026, overrides = {}) {
+export function createGame(seed = 2026, overrides = {}, options = {}) {
   const params = { ...PARAMS, ...overrides };
+  const mode = options.mode ?? 'vs-ai';
+  const humanSide = options.humanSide ?? 'left';
   const game = {
     phase: 'serve', // 'serve' | 'rally' | 'over'
     score: { left: 0, right: 0 },
+    touches: { left: 0, right: 0 }, // касания сторон в текущем розыгрыше
     players: {
       left: { x: params.COURT_W / 4, y: params.COURT_H, vx: 0, vy: 0 },
       right: { x: (params.COURT_W * 3) / 4, y: params.COURT_H, vx: 0, vy: 0 },
@@ -64,11 +70,18 @@ export function createGame(seed = 2026, overrides = {}) {
     ball: { x: 0, y: 0, vx: 0, vy: 0 },
     serveSide: 'left',
     winner: null,
+    mode, // 'vs-ai' — против ИИ, 'vs-human' — оба игрока — люди
+    humanSide, // сторона человека в режиме 'vs-ai'
     rngState: seed | 0,
     params,
   };
   placeServe(game);
   return game;
+}
+
+/** Сторона, которой в режиме «против ИИ» управляет компьютер. */
+function aiSide(game) {
+  return game.humanSide === 'left' ? 'right' : 'left';
 }
 
 /** Границы зоны движения игрока на его половине: от стены до сетки. */
@@ -171,7 +184,11 @@ function collideNet(ball, params) {
   }
 }
 
-/** Столкновение мяча с головой игрока (круг против круга). Возвращает true при касании. */
+/**
+ * Столкновение мяча с головой игрока (круг против круга).
+ * Возвращает 'hit', если удар изменил скорость мяча, 'touch' — если фигуры
+ * соприкоснулись без нового удара, и null, если касания нет.
+ */
 function collideHead(ball, p, params) {
   const { BODY_H, HEAD_R, BALL_R, BALL_NORMAL_SPEED, COUNTER_MULT,
     HIT_ANGLE, HIT_SPREAD } = params;
@@ -181,7 +198,7 @@ function collideHead(ball, p, params) {
   const dy = ball.y - hy;
   const minDist = BALL_R + HEAD_R;
   const distSq = dx * dx + dy * dy;
-  if (distSq === 0 || distSq >= minDist * minDist) return false; // нет касания
+  if (distSq === 0 || distSq >= minDist * minDist) return null; // нет касания
 
   const dist = Math.sqrt(distSq);
   const nx = dx / dist;
@@ -198,7 +215,7 @@ function collideHead(ball, p, params) {
   // Касание есть, но скорости уже расходятся — повторного удара нет.
   const rvx = ball.vx - p.vx;
   const rvy = ball.vy - p.vy;
-  if (rvx * nx + rvy * ny >= 0) return true;
+  if (rvx * nx + rvy * ny >= 0) return 'touch';
 
   // Модуль скорости задаётся константами и не накапливается от удара
   // к удару: средняя скорость обычно, множитель — при встречном ударе.
@@ -212,13 +229,27 @@ function collideHead(ball, p, params) {
     // Игрок стоит на месте — мяч уходит вертикально вверх.
     ball.vx = 0;
     ball.vy = -speed;
-    return true;
+    return 'hit';
   }
   // Точка касания лишь слегка модулирует угол возвышения: удар по мячу
   // впереди себя — положе, по мячу позади себя — круче.
   const angle = (HIT_ANGLE - HIT_SPREAD * nx * dir) * (Math.PI / 180);
   ball.vx = Math.cos(angle) * speed * dir;
   ball.vy = -Math.sin(angle) * speed;
+  return 'hit';
+}
+
+/**
+ * Учитывает удар стороны: касание соперника обнуляет счётчик другой стороны,
+ * а на MAX_TOUCHES-м касании очко получает соперник.
+ * @returns {boolean} true — розыгрыш окончен (очко начислено).
+ */
+function registerTouch(game, side) {
+  const other = side === 'left' ? 'right' : 'left';
+  game.touches[side] += 1;
+  game.touches[other] = 0;
+  if (game.touches[side] < game.params.MAX_TOUCHES) return false;
+  scorePoint(game, other);
   return true;
 }
 
@@ -237,6 +268,9 @@ function scorePoint(game, side) {
     game.serveSide = side === 'left' ? 'right' : 'left';
     placeServe(game);
   }
+  // Новый розыгрыш — счётчики касаний обеих сторон с нуля.
+  game.touches.left = 0;
+  game.touches.right = 0;
 }
 
 /**
@@ -272,18 +306,29 @@ function predictContact(ball, y, params) {
 }
 
 /**
- * Решение ИИ для правого игрока: чистая функция от состояния партии.
+ * Решение ИИ для игрока стороны side: чистая функция от состояния партии.
  * Возвращает снимок ввода { left, right, jump }.
  */
-export function decideAiInput(game) {
+export function decideAiInput(game, side = 'right') {
   const { BODY_H, HEAD_R, BALL_R, GRAVITY, JUMP_SPEED, COURT_W, COURT_H,
     AI_SPEED, AI_DEADZONE, AI_SERVE_TAKEOFF, AI_AIM_OFFSET,
     AI_AIM_RANGE, AI_JUMP_SLACK, SUBSTEP } = game.params;
-  const p = game.players.right;
+  const p = game.players[side];
   const ball = game.ball;
   const input = { left: false, right: false, jump: false };
-  const bounds = zoneBounds('right', game.params);
+  const bounds = zoneBounds(side, game.params);
   const homeX = (bounds.minX + bounds.maxX) / 2;
+  // Направление «к сетке» по x: для левой стороны — вправо, для правой — влево.
+  const toNet = side === 'left' ? 1 : -1;
+  /** Команда движения к сетке. */
+  function moveToNet() {
+    if (toNet > 0) input.right = true;
+    else input.left = true;
+  }
+  /** Точка x на своей половине. */
+  function onOwnHalf(x) {
+    return side === 'left' ? x <= COURT_W / 2 : x >= COURT_W / 2;
+  }
 
   /** Команда движения к точке x (с «мёртвой зоной», чтобы не дёргаться). */
   function moveTo(x) {
@@ -292,17 +337,19 @@ export function decideAiInput(game) {
   }
 
   if (game.phase === 'serve') {
-    if (game.serveSide === 'right') {
-      // Своя подача: отталкиваемся правее мяча и с разбегом к сетке
+    if (game.serveSide === side) {
+      // Своя подача: отталкиваемся дальше мяча от сетки и с разбегом к сетке
       // проносим голову мимо мяча — удар запускает розыгрыш.
       if (p.y < COURT_H) {
         // В воздухе — бежим к сетке, а не возвращаемся к точке отталкивания.
-        input.left = true;
+        moveToNet();
         return input;
       }
-      const takeoff = Math.min(ball.x + AI_SERVE_TAKEOFF, bounds.maxX);
+      const takeoff = toNet > 0
+        ? Math.max(ball.x - AI_SERVE_TAKEOFF, bounds.minX)
+        : Math.min(ball.x + AI_SERVE_TAKEOFF, bounds.maxX);
       if (Math.abs(p.x - takeoff) <= AI_DEADZONE) {
-        input.left = true; // разбег к сетке придаёт мячу направление к сопернику
+        moveToNet(); // разбег к сетке придаёт мячу направление к сопернику
         input.jump = true;
       } else {
         moveTo(takeoff);
@@ -333,19 +380,21 @@ export function decideAiInput(game) {
   // ниже зоны удара — идём к нему. Если мяч не придёт на половину ИИ —
   // ждём у центра своей половины.
   let pointX = null;
-  if (contact !== null && contact.x >= COURT_W / 2) pointX = contact.x;
-  else if (contact === null && ball.x >= COURT_W / 2) pointX = ball.x;
+  if (contact !== null && onOwnHalf(contact.x)) pointX = contact.x;
+  else if (contact === null && onOwnHalf(ball.x)) pointX = ball.x;
 
   // Прицел: мяч на расстоянии касания от головы — бьём с движением к сетке,
   // тогда удар отправит мяч на половину соперника.
   const dist = Math.hypot(ball.x - p.x, ball.y - headY);
   if (dist <= gap + AI_AIM_RANGE) {
-    input.left = true;
+    moveToNet();
   } else if (pointX === null) {
     moveTo(homeX);
   } else {
-    // Встаём чуть правее точки контакта: в момент касания игрок бежит к сетке.
-    moveTo(Math.min(Math.max(pointX + AI_AIM_OFFSET, bounds.minX), bounds.maxX));
+    // Встаём чуть дальше точки контакта от сетки: в момент касания игрок
+    // бежит к сетке.
+    moveTo(Math.min(Math.max(pointX - toNet * AI_AIM_OFFSET, bounds.minX),
+      bounds.maxX));
   }
 
   // Прыжок — чтобы голова вышла в верхнюю точку к моменту контакта.
@@ -358,16 +407,16 @@ export function decideAiInput(game) {
 }
 
 /** Один физический подшаг: игроки, мяч, коллизии, очки. */
-function simulate(game, dt, inputLeft, aiInput) {
-  const { COURT_W, BALL_R, GRAVITY, COURT_H,
-    PLAYER_SPEED, AI_SPEED } = game.params;
+function simulate(game, dt, inputs, speeds) {
+  const { COURT_W, BALL_R, GRAVITY, COURT_H } = game.params;
 
-  movePlayer(game.players.left, inputLeft, PLAYER_SPEED, dt,
+  movePlayer(game.players.left, inputs.left, speeds.left, dt,
     zoneBounds('left', game.params), game.params);
-  movePlayer(game.players.right, aiInput, AI_SPEED, dt,
+  movePlayer(game.players.right, inputs.right, speeds.right, dt,
     zoneBounds('right', game.params), game.params);
 
   const ball = game.ball;
+  const halfBefore = ball.x < COURT_W / 2 ? 'left' : 'right';
   ball.vy += GRAVITY * dt;
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
@@ -387,8 +436,19 @@ function simulate(game, dt, inputLeft, aiInput) {
   }
 
   collideNet(ball, game.params);
-  collideHead(ball, game.players.left, game.params);
-  collideHead(ball, game.players.right, game.params);
+
+  // Удар головой — касание стороны; на четвёртом касании очко уходит сопернику.
+  if (collideHead(ball, game.players.left, game.params) === 'hit'
+    && registerTouch(game, 'left')) return;
+  if (collideHead(ball, game.players.right, game.params) === 'hit'
+    && registerTouch(game, 'right')) return;
+
+  // Мяч перелетел через сетку — счётчики касаний обеих сторон обнуляются.
+  const halfAfter = ball.x < COURT_W / 2 ? 'left' : 'right';
+  if (halfAfter !== halfBefore) {
+    game.touches.left = 0;
+    game.touches.right = 0;
+  }
 
   // Пол: очко противоположной половине.
   if (ball.y + BALL_R >= COURT_H) {
@@ -397,21 +457,46 @@ function simulate(game, dt, inputLeft, aiInput) {
 }
 
 /** Подшаг фазы подачи: игроки двигаются, мяч висит до удара подающего. */
-function serveStep(game, dt, inputLeft, aiInput) {
-  const { PLAYER_SPEED, AI_SPEED } = game.params;
-
-  movePlayer(game.players.left, inputLeft, PLAYER_SPEED, dt,
+function serveStep(game, dt, inputs, speeds) {
+  movePlayer(game.players.left, inputs.left, speeds.left, dt,
     zoneBounds('left', game.params), game.params);
-  movePlayer(game.players.right, aiInput, AI_SPEED, dt,
+  movePlayer(game.players.right, inputs.right, speeds.right, dt,
     zoneBounds('right', game.params), game.params);
 
   // Автозапуска нет: розыгрыш начинается только касанием головы
   // подающего. Коллизия активна всегда — голова не проходит сквозь
   // подвешенный мяч, прыжок под него выполняет подачу.
   const server = game.serveSide === 'left' ? game.players.left : game.players.right;
-  if (collideHead(game.ball, server, game.params)) {
-    game.phase = 'rally';
+  const contact = collideHead(game.ball, server, game.params);
+  if (contact === null) return;
+  game.phase = 'rally';
+  // Удар подачи — первое касание подающей стороны.
+  if (contact === 'hit') registerTouch(game, game.serveSide);
+}
+
+const IDLE_INPUT = { left: false, right: false, jump: false };
+
+/**
+ * Ввод обеих сторон: в режиме «человек против человека» — от людей,
+ * в режиме «против ИИ» — ввод человека и решение ИИ для своей стороны.
+ */
+function resolveInputs(game, inputLeft, inputRight) {
+  const left = inputLeft ?? IDLE_INPUT;
+  const right = inputRight ?? IDLE_INPUT;
+  if (game.mode === 'vs-human') return { left, right };
+  const ai = decideAiInput(game, aiSide(game));
+  return game.humanSide === 'left' ? { left, right: ai } : { left: ai, right };
+}
+
+/** Скорости движения сторон: у ИИ — AI_SPEED, у людей — PLAYER_SPEED. */
+function resolveSpeeds(game) {
+  const { PLAYER_SPEED, AI_SPEED } = game.params;
+  if (game.mode === 'vs-human') {
+    return { left: PLAYER_SPEED, right: PLAYER_SPEED };
   }
+  return game.humanSide === 'left'
+    ? { left: PLAYER_SPEED, right: AI_SPEED }
+    : { left: AI_SPEED, right: PLAYER_SPEED };
 }
 
 /**
@@ -419,10 +504,12 @@ function serveStep(game, dt, inputLeft, aiInput) {
  * @param {object} game — состояние партии от createGame.
  * @param {number} dt — шаг времени, с.
  * @param {object} inputLeft — снимок клавиш левого игрока { left, right, jump }.
+ * @param {object} inputRight — снимок клавиш правого игрока { left, right, jump }.
  */
-export function step(game, dt, inputLeft) {
+export function step(game, dt, inputLeft, inputRight) {
   if (game.phase === 'over') return game; // счёт заморожен до новой партии
-  const aiInput = decideAiInput(game);
+  const inputs = resolveInputs(game, inputLeft, inputRight);
+  const speeds = resolveSpeeds(game);
 
   // Подшаги, чтобы мяч не пролетал сквозь сетку при больших dt.
   // Фаза может смениться внутри кадра (удар по подвешенному мячу,
@@ -431,9 +518,9 @@ export function step(game, dt, inputLeft) {
   while (remaining > 0 && game.phase !== 'over') {
     const chunk = Math.min(remaining, game.params.SUBSTEP);
     if (game.phase === 'serve') {
-      serveStep(game, chunk, inputLeft, aiInput);
+      serveStep(game, chunk, inputs, speeds);
     } else {
-      simulate(game, chunk, inputLeft, aiInput);
+      simulate(game, chunk, inputs, speeds);
     }
     remaining -= chunk;
   }
