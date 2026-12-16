@@ -18,6 +18,8 @@ h1 {
 canvas {
   border: 1px solid #45475a;
   background: #11111b;
+  max-width: 100%;
+  height: auto;
 }
 
 .hint {
