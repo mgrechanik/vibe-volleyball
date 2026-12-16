@@ -48,6 +48,34 @@
         </label>
       </fieldset>
 
+      <!-- Раскрывающийся блок настроек: по умолчанию свёрнут (нет атрибута open) -->
+      <details id="settings" class="settings">
+        <summary>Настройки игры</summary>
+
+        <label class="settings__row">
+          Ширина половины поля, px
+          <input id="setting-half-width" type="number" min="300" max="600" step="1" value="400" />
+        </label>
+        <label class="settings__row">
+          Высота площадки, px
+          <input id="setting-court-height" type="number" min="500" max="900" step="1" value="600" />
+        </label>
+        <label class="settings__row">
+          Высота сетки, px
+          <input id="setting-net-height" type="number" min="150" max="400" step="1" value="280" />
+        </label>
+        <label class="settings__row">
+          Скорость игры
+          <select id="setting-speed">
+            <option value="1" selected>1x</option>
+            <option value="1.5">1,5x</option>
+            <option value="2">2x</option>
+          </select>
+        </label>
+
+        <button id="reset-settings" type="button">Сбросить по умолчанию</button>
+      </details>
+
       <button id="start" type="button">Начать партию</button>
     </div>
   </div>

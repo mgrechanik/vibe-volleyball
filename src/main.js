@@ -1,11 +1,14 @@
 // Браузерная обвязка: рендер на canvas, ввод, игровой цикл.
 // Игровой механики здесь нет — вся логика в src/game.js.
-import { PARAMS, createGame, step } from './game.js';
+import {
+  PARAMS, createGame, step, DEFAULT_SETTINGS, SETTINGS_LIMITS,
+  normalizeSettings, maxNetHeight,
+} from './game.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-// Размеры холста берём из блока констант игровой логики.
+// Размеры холста до первой партии — из блока констант игровой логики.
 canvas.width = PARAMS.COURT_W;
 canvas.height = PARAMS.COURT_H;
 
@@ -16,18 +19,99 @@ const modal = document.getElementById('new-game');
 const resultEl = document.getElementById('result');
 const startButton = document.getElementById('start');
 
+// ==== Настройки игры ====
+const halfWidthInput = document.getElementById('setting-half-width');
+const courtHeightInput = document.getElementById('setting-court-height');
+const netHeightInput = document.getElementById('setting-net-height');
+const speedSelect = document.getElementById('setting-speed');
+const resetButton = document.getElementById('reset-settings');
+
+// Пределы полей — из блока констант игровой логики.
+halfWidthInput.min = SETTINGS_LIMITS.halfWidth.min;
+halfWidthInput.max = SETTINGS_LIMITS.halfWidth.max;
+courtHeightInput.min = SETTINGS_LIMITS.courtHeight.min;
+courtHeightInput.max = SETTINGS_LIMITS.courtHeight.max;
+netHeightInput.min = SETTINGS_LIMITS.netHeight.min;
+
+// ==== Настройки в cookie ====
+const SETTINGS_COOKIE = 'volleyball-settings';
+const COOKIE_MAX_AGE = 31536000; // год, с
+
+/** Читает настройки из cookie; ошибка разбора или отсутствие — по умолчанию. */
+function readSettingsCookie() {
+  const prefix = `${SETTINGS_COOKIE}=`;
+  const entry = document.cookie.split('; ').find((c) => c.startsWith(prefix));
+  if (!entry) return DEFAULT_SETTINGS;
+  try {
+    const raw = JSON.parse(decodeURIComponent(entry.slice(prefix.length)));
+    return normalizeSettings(raw);
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+/** Записывает настройки в cookie на год. */
+function writeSettingsCookie(settings) {
+  const value = encodeURIComponent(JSON.stringify(settings));
+  document.cookie = `${SETTINGS_COOKIE}=${value}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
+}
+
+/** Обновляет предел поля сетки по текущей высоте площадки. */
+function updateNetLimit() {
+  const height = normalizeSettings({ courtHeight: courtHeightInput.value }).courtHeight;
+  netHeightInput.max = maxNetHeight(height);
+}
+
+/** Записывает настройки в поля формы. */
+function fillSettingsFields(settings) {
+  halfWidthInput.value = settings.halfWidth;
+  courtHeightInput.value = settings.courtHeight;
+  netHeightInput.value = settings.netHeight;
+  speedSelect.value = String(settings.speed);
+  updateNetLimit();
+}
+
+/** Читает настройки из полей и приводит их к допустимым значениям. */
+function readSettingsFields() {
+  return normalizeSettings({
+    halfWidth: halfWidthInput.value,
+    courtHeight: courtHeightInput.value,
+    netHeight: netHeightInput.value,
+    speed: speedSelect.value,
+  });
+}
+
+courtHeightInput.addEventListener('input', updateNetLimit);
+
+resetButton.addEventListener('click', () => {
+  fillSettingsFields(DEFAULT_SETTINGS);
+  writeSettingsCookie(DEFAULT_SETTINGS);
+});
+
+// Настройки из cookie — в поля до первой партии.
+fillSettingsFields(readSettingsCookie());
+
 // Партия идёт только при закрытом окне.
 let running = false;
 
-/** Начинает новую партию с выбранными стороной и противником. */
+/** Начинает новую партию с выбранными стороной, противником и настройками. */
 function startGame() {
   const side = document.querySelector('input[name="side"]:checked').value;
   const opponent = document.querySelector('input[name="opponent"]:checked').value;
+  const settings = readSettingsFields();
+  // В полях остаются те значения, с которыми идёт партия.
+  fillSettingsFields(settings);
+  writeSettingsCookie(settings);
+
   const fresh = createGame(Date.now() % 2147483647, {}, {
     mode: opponent === 'human' ? 'vs-human' : 'vs-ai',
     humanSide: side,
+    settings,
   });
   Object.assign(game, fresh);
+  // Холст принимает размер новой партии.
+  canvas.width = game.params.COURT_W;
+  canvas.height = game.params.COURT_H;
   running = true;
   keys.clear();
   modal.hidden = true;

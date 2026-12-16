@@ -18,7 +18,9 @@ h1 {
 canvas {
   border: 1px solid #45475a;
   background: #11111b;
+  /* Площадка может быть больше окна: вписываем холст, сохраняя пропорции. */
   max-width: 100%;
+  max-height: calc(100vh - 180px);
   height: auto;
 }
 
@@ -94,4 +96,41 @@ canvas {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* Раскрывающийся блок «Настройки игры» (свёрнут по умолчанию). */
+.settings {
+  padding: 8px 12px;
+  border: 1px solid #45475a;
+  border-radius: 6px;
+}
+
+.settings summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.settings__row input,
+.settings__row select {
+  width: 96px;
+  padding: 4px 6px;
+  border: 1px solid #45475a;
+  border-radius: 4px;
+  background: #11111b;
+  color: inherit;
+  font: inherit;
+}
+
+.modal__box .settings button {
+  margin-top: 12px;
+  background: #45475a;
+  color: #cdd6f4;
 }

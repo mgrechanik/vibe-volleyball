@@ -43,20 +43,102 @@ export const PARAMS = {
   AI_AIM_RANGE: 15,      // с какого расстояния до касания ИИ разбегается к сетке, px
   AI_JUMP_SLACK: 0.05,   // допуск по времени до контакта для прыжка, с
 
+  // Скорость игры: множитель шага времени в step (1, 1.5 или 2).
+  GAME_SPEED: 1,
+
   // Максимальный физический подшаг (защита от туннелирования), с.
   SUBSTEP: 1 / 120,
 };
+
+// ==== НАСТРОЙКИ ИГРЫ ====
+// Значения по умолчанию — текущие размеры площадки и скорость 1x.
+export const DEFAULT_SETTINGS = Object.freeze({
+  halfWidth: 400,   // ширина половины, на которой ходит один игрок, px
+  courtHeight: 600, // высота площадки, px
+  netHeight: 280,   // высота сетки от пола, px
+  speed: 1,         // скорость игры
+});
+
+export const SETTINGS_LIMITS = Object.freeze({
+  halfWidth: Object.freeze({ min: 300, max: 600 }),
+  courtHeight: Object.freeze({ min: 500, max: 900 }),
+  // Верхний предел сетки — меньшее из «высота площадки минус проём для
+  // мяча» и абсолютного потолка, который перелетает подача.
+  netHeight: Object.freeze({ min: 150, max: 400, gap: 200 }),
+  speeds: Object.freeze([1, 1.5, 2]),
+});
+
+/** Верхний предел высоты сетки при данной высоте площадки. */
+export function maxNetHeight(courtHeight) {
+  const { min, max, gap } = SETTINGS_LIMITS.netHeight;
+  return Math.max(min, Math.min(courtHeight - gap, max));
+}
+
+/** Число из значения поля формы; нечисловое значение — по умолчанию. */
+function toNumber(value, fallback) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+/** Целое число в пределах [min, max]. */
+function clampInt(value, min, max) {
+  return Math.min(Math.max(Math.round(value), min), max);
+}
+
+/**
+ * Приводит настройки к допустимым значениям: округляет дробные, зажимает
+ * в пределы, заменяет нечисловые значения на значения по умолчанию.
+ * @param {object} [raw] — сырые значения (числа или строки из полей формы).
+ * @returns {{halfWidth: number, courtHeight: number, netHeight: number, speed: number}}
+ */
+export function normalizeSettings(raw) {
+  const source = raw !== null && typeof raw === 'object' ? raw : {};
+  const { halfWidth, courtHeight, netHeight, speeds } = SETTINGS_LIMITS;
+  const height = clampInt(
+    toNumber(source.courtHeight, DEFAULT_SETTINGS.courtHeight),
+    courtHeight.min,
+    courtHeight.max,
+  );
+  const speed = toNumber(source.speed, DEFAULT_SETTINGS.speed);
+  return {
+    halfWidth: clampInt(
+      toNumber(source.halfWidth, DEFAULT_SETTINGS.halfWidth),
+      halfWidth.min,
+      halfWidth.max,
+    ),
+    courtHeight: height,
+    netHeight: clampInt(
+      toNumber(source.netHeight, DEFAULT_SETTINGS.netHeight),
+      netHeight.min,
+      maxNetHeight(height),
+    ),
+    speed: speeds.includes(speed) ? speed : DEFAULT_SETTINGS.speed,
+  };
+}
 
 /**
  * Создаёт состояние новой партии.
  * @param {number} seed — seed PRNG для воспроизводимости (зарезервировано
  *   на будущее; текущая логика полностью детерминирована без случайностей).
  * @param {object} [overrides] — переопределения констант для тестов/подбора.
- * @param {object} [options] — режим партии: `mode` ('vs-ai' | 'vs-human') и
- *   `humanSide` ('left' | 'right') — сторона, которой управляет человек.
+ * @param {object} [options] — режим партии: `mode` ('vs-ai' | 'vs-human'),
+ *   `humanSide` ('left' | 'right') — сторона, которой управляет человек,
+ *   `settings` — настройки площадки и скорость игры (см. normalizeSettings).
  */
 export function createGame(seed = 2026, overrides = {}, options = {}) {
   const params = { ...PARAMS, ...overrides };
+  if (options.settings !== undefined && options.settings !== null) {
+    // Настройки применяются последним слоем — поверх PARAMS и overrides.
+    const settings = normalizeSettings(options.settings);
+    params.COURT_W = settings.halfWidth * 2;
+    params.COURT_H = settings.courtHeight;
+    params.NET_H = settings.netHeight;
+    params.GAME_SPEED = settings.speed;
+  }
   const mode = options.mode ?? 'vs-ai';
   const humanSide = options.humanSide ?? 'left';
   const game = {
@@ -514,7 +596,9 @@ export function step(game, dt, inputLeft, inputRight) {
   // Подшаги, чтобы мяч не пролетал сквозь сетку при больших dt.
   // Фаза может смениться внутри кадра (удар по подвешенному мячу,
   // очко) — следующий подшаг идёт по новой фазе.
-  let remaining = Math.max(dt, 0);
+  // Скорость игры равномерно ускоряет симуляцию: шаг времени умножается
+  // на неё, а подшаг SUBSTEP остаётся прежним.
+  let remaining = Math.max(dt, 0) * game.params.GAME_SPEED;
   while (remaining > 0 && game.phase !== 'over') {
     const chunk = Math.min(remaining, game.params.SUBSTEP);
     if (game.phase === 'serve') {
