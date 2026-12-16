@@ -40,7 +40,13 @@ const JUMP_CONTACT_Y = STAND_CONTACT_Y
 
 /** Состояние с мячом, поставленным вручную (для изолированных тестов). */
 function rallyWithBall(overrides = {}) {
-  const game = createGame();
+  // Базовые тесты механики идут на скорости 1x; скорости игры проверяются
+  // отдельно в разделе «Скорость игры». Человек — левый игрок, чтобы тесты
+  // могли управлять им напрямую.
+  const game = createGame(2026, { GAME_SPEED: 1 }, {
+    mode: 'vs-ai',
+    humanSide: 'left',
+  });
   game.phase = 'rally';
   Object.assign(game.ball, overrides);
   return game;
@@ -73,7 +79,7 @@ test('createGame возвращает корректное начальное с
 });
 
 test('первая подача ждёт удара игрока', () => {
-  const g = createGame(3);
+  const g = createGame(3, {}, { humanSide: 'left' });
   const x = g.ball.x;
   const y = g.ball.y;
 
@@ -112,7 +118,7 @@ test('подача после очка ждёт удара проигравше�
 });
 
 test('удар головой запускает первую подачу', () => {
-  const g = createGame(2);
+  const g = createGame(2, {}, { humanSide: 'left' });
   const jump = { left: false, right: false, jump: true };
   let steps = 0;
 
@@ -146,7 +152,8 @@ test('прыжок подающего после очка выполняет п�
 
 test('изменение константы не ломает симуляцию', () => {
   // Та же логика, другие значения размеров и правил.
-  const g = createGame(7, { NET_H: 80, BALL_R: 20, HEAD_R: 24, WIN_SCORE: 3 });
+  const g = createGame(7, { NET_H: 80, BALL_R: 20, HEAD_R: 24, WIN_SCORE: 3 },
+    { humanSide: 'left' });
   // Граница зоны по константам этой партии, а не дефолтного блока.
   const zoneMinX = g.params.COURT_W / 2 + g.params.NET_W / 2 + g.params.HEAD_R;
   const jumping = { left: false, right: false, jump: true };
@@ -163,8 +170,8 @@ test('изменение константы не ломает симуляцию
 });
 
 test('партия детерминирована при одинаковом seed', () => {
-  const a = createGame(42);
-  const b = createGame(42);
+  const a = createGame(42, {}, { humanSide: 'left' });
+  const b = createGame(42, {}, { humanSide: 'left' });
   const input = { left: false, right: false, jump: true };
   for (let i = 0; i < 240; i++) {
     step(a, P.SUBSTEP, input, IDLE);
@@ -449,7 +456,7 @@ test('соседние позиции дают близкий результат
   // отличается незначительно. ИИ стоит у стены и в розыгрыш не вмешивается.
   const lands = [];
   for (const shift of [0, 6]) {
-    const g = createGame(2026, { AI_SPEED: 0 });
+    const g = createGame(2026, { AI_SPEED: 0 }, { humanSide: 'left' });
     g.phase = 'rally';
     g.players.right.x = ZONE_RIGHT.maxX;
     Object.assign(g.ball, {
@@ -580,7 +587,7 @@ test('ИИ прыгает, когда мяч придёт на высоту уд
 
 test('прыжок ИИ рассчитывается по текущей скорости прыжка', () => {
   // Увеличенная скорость прыжка: ИИ выходит в верхнюю точку к моменту контакта.
-  const g = createGame(1, { JUMP_SPEED: 700 });
+  const g = createGame(1, { JUMP_SPEED: 700, GAME_SPEED: 1 }, { humanSide: 'left' });
   g.phase = 'rally';
   const pp = g.params;
   const timeToApex = pp.JUMP_SPEED / pp.GRAVITY;
@@ -653,7 +660,7 @@ test('в воздухе при своей подаче ИИ бежит к сет
 });
 
 test('при чужой подаче ИИ не прыгает', () => {
-  const g = createGame(1); // подача левого: мяч висит на чужой половине
+  const g = createGame(1, {}, { humanSide: 'left' }); // подача левого: мяч висит на чужой половине
   g.players.right.x = serveX('right');
 
   const input = decideAiInput(g, 'right');
@@ -736,7 +743,7 @@ test('решения ИИ детерминированы', () => {
 
 /** Состояние розыгрыша без ИИ: обеими сторонами управляют люди. */
 function rallyWithoutAi(overrides = {}) {
-  const game = createGame(2026, {}, { mode: 'vs-human' });
+  const game = createGame(2026, { GAME_SPEED: 1 }, { mode: 'vs-human' });
   game.phase = 'rally';
   Object.assign(game.ball, overrides);
   return game;
@@ -777,7 +784,7 @@ test('четвёртое касание — проигрыш очка', () => {
 });
 
 test('подача считается первым касанием', () => {
-  const g = createGame(2);
+  const g = createGame(2, {}, { humanSide: 'left' });
   const jump = { left: false, right: false, jump: true };
 
   let steps = 0;
@@ -941,10 +948,9 @@ test('ИИ на левой половине: удар отправляет мя�
   let touched = false;
   let t = 0;
   while (g.phase === 'rally' && t < 10 && !touched) {
-    const before = Math.hypot(g.ball.vx, g.ball.vy);
+    const beforeTouches = g.touches.left;
     step(g, P.SUBSTEP, IDLE, IDLE);
-    const after = Math.hypot(g.ball.vx, g.ball.vy);
-    if (isHitSpeed(after) && !isHitSpeed(before)) touched = true;
+    if (g.touches.left > beforeTouches) touched = true;
     t += P.SUBSTEP;
   }
   assert.ok(touched, 'ИИ коснулся мяча головой');
@@ -1035,9 +1041,10 @@ test('четвёртое касание ИИ — проигрыш очка', () 
 
 // ==== Настройки игры ====
 
-test('настройки по умолчанию — текущие размеры площадки и скорость 1x', () => {
-  const defaults = { halfWidth: 400, courtHeight: 600, netHeight: 280, speed: 1 };
+test('настройки по умолчанию — сетка 350 px и скорость 1x', () => {
+  const defaults = { halfWidth: 400, courtHeight: 600, netHeight: 350, speed: 1 };
   assert.deepEqual(DEFAULT_SETTINGS, defaults, 'значения по умолчанию');
+  assert.equal(P.NET_H, 350, 'высота сетки в блоке констант — 350');
   assert.equal(P.GAME_SPEED, 1, 'скорость игры в блоке констант — 1');
 
   for (const raw of [undefined, null, {}, 'abc',
@@ -1045,6 +1052,16 @@ test('настройки по умолчанию — текущие размер
     assert.deepEqual(normalizeSettings(raw), defaults,
       `нечисловые значения дают значения по умолчанию (${JSON.stringify(raw)})`);
   }
+});
+
+test('createGame без настроек даёт сетку 350 и скорость 1x', () => {
+  const g = createGame();
+  assert.equal(g.params.NET_H, 350, 'сетка по умолчанию 350');
+  assert.equal(g.params.GAME_SPEED, 1, 'скорость по умолчанию 1');
+
+  const explicit280 = createGame(1, {}, { settings: { netHeight: 280, speed: 1.5 } });
+  assert.equal(explicit280.params.NET_H, 280, 'явная сетка 280 сохраняется');
+  assert.equal(explicit280.params.GAME_SPEED, 1.5, 'явная скорость 1,5 сохраняется');
 });
 
 test('пределы настроек: половина 300–600, высота 500–900, сетка 150–400', () => {
@@ -1056,12 +1073,12 @@ test('пределы настроек: половина 300–600, высота 
 
 test('значение выше предела заменяется ближайшим допустимым', () => {
   assert.deepEqual(normalizeSettings({ halfWidth: 1000, courtHeight: 2000 }),
-    { halfWidth: 600, courtHeight: 900, netHeight: 280, speed: 1 });
+    { halfWidth: 600, courtHeight: 900, netHeight: 350, speed: 1 });
 });
 
 test('значение ниже предела заменяется ближайшим допустимым', () => {
   assert.deepEqual(normalizeSettings({ halfWidth: 100, courtHeight: 200 }),
-    { halfWidth: 300, courtHeight: 500, netHeight: 280, speed: 1 });
+    { halfWidth: 300, courtHeight: 500, netHeight: 300, speed: 1 });
 });
 
 test('верхний предел сетки — меньшее из «высота − 200» и 400', () => {
@@ -1093,7 +1110,8 @@ test('допустимы только скорости 1, 1,5 и 2', () => {
   assert.equal(normalizeSettings({ speed: 1.5 }).speed, 1.5);
   assert.equal(normalizeSettings({ speed: 2 }).speed, 2);
   for (const speed of [0, 3, 1.2, -1, Infinity, NaN]) {
-    assert.equal(normalizeSettings({ speed }).speed, 1, `скорость ${speed} недопустима`);
+    assert.equal(normalizeSettings({ speed }).speed, 1,
+      `скорость ${speed} недопустима — по умолчанию 1`);
   }
 });
 
@@ -1198,12 +1216,15 @@ test('настройки вне пределов приводятся к доп�
   assert.ok(g.params.COURT_H - g.params.NET_H >= 200, 'над сеткой остался проём');
 });
 
-test('без настроек партия ведёт себя как раньше', () => {
+test('без настроек партия использует значения по умолчанию', () => {
   const overridden = createGame(1, { NET_H: 80 });
   assert.equal(overridden.params.NET_H, 80, 'переопределения констант работают');
   assert.deepEqual(overridden.params, { ...P, NET_H: 80 });
 
-  assert.deepEqual(createGame().params, P, 'параметры по умолчанию — блок констант');
+  const fresh = createGame();
+  assert.deepEqual(fresh.params, P, 'параметры по умолчанию — блок констант');
+  assert.equal(fresh.params.NET_H, 350, 'сетка 350 по умолчанию');
+  assert.equal(fresh.params.GAME_SPEED, 1, 'скорость 1 по умолчанию');
   assert.deepEqual(createGame(1, {}, { settings: {} }).params, P,
     'пустые настройки — значения по умолчанию');
 });
@@ -1222,68 +1243,214 @@ function shiftsAtSpeed(speed, dt = 0.1) {
   return { player: g.players.left.x - playerX, ball: g.ball.x - ballX };
 }
 
+/** Розыгрыш без ИИ на заданной скорости, мяч поставлен вручную. */
+function rallyAtSpeed(speed, ballOverrides = {}) {
+  const game = createGame(2026, {}, { mode: 'vs-human', settings: { speed } });
+  game.phase = 'rally';
+  Object.assign(game.ball, ballOverrides);
+  return game;
+}
+
+/** Один шаг реального времени с временем мяча ровно SUBSTEP. */
+function stepBallTime(game, speed) {
+  return step(game, P.SUBSTEP / speed, IDLE, IDLE);
+}
+
+test('удар, встречный удар и пассивное касание одинаковы на 1,5x и 2x', () => {
+  for (const speed of [1.5, 2]) {
+    // Пассивное касание стоящего игрока — средняя скорость.
+    const passive = rallyAtSpeed(speed, {
+      x: P.COURT_W / 4,
+      y: STAND_CONTACT_Y + 2,
+      vx: 0,
+      vy: 100,
+    });
+    stepBallTime(passive, speed);
+    assert.ok(passive.ball.vy < 0, `мяч отскочил вверх (${speed}x)`);
+    assert.ok(Math.abs(Math.hypot(passive.ball.vx, passive.ball.vy)
+      - P.BALL_NORMAL_SPEED) < 1e-6,
+    `пассивное касание даёт среднюю скорость (${speed}x)`);
+
+    // Пассивное касание сбрасывает увеличенную скорость.
+    const reset = rallyAtSpeed(speed, {
+      x: P.COURT_W / 4,
+      y: STAND_CONTACT_Y + 2,
+      vx: 0,
+      vy: P.BALL_NORMAL_SPEED * P.COUNTER_MULT,
+    });
+    stepBallTime(reset, speed);
+    assert.ok(Math.abs(Math.hypot(reset.ball.vx, reset.ball.vy)
+      - P.BALL_NORMAL_SPEED) < 1e-6,
+    `пассивное касание сбрасывает увеличенную скорость (${speed}x)`);
+
+    // Удар с движением к сетке отправляет мяч сопернику.
+    const hit = rallyAtSpeed(speed, {
+      x: P.COURT_W / 4,
+      y: STAND_CONTACT_Y + 2,
+      vx: 0,
+      vy: 100,
+    });
+    step(hit, P.SUBSTEP / speed, { left: false, right: true, jump: false }, IDLE);
+    assert.ok(hit.ball.vx > 0, `удар отправляет мяч к сетке (${speed}x)`);
+    assert.ok(Math.abs(Math.hypot(hit.ball.vx, hit.ball.vy)
+      - P.BALL_NORMAL_SPEED) < 1e-6,
+    `обычный удар даёт среднюю скорость (${speed}x)`);
+
+    // Встречный удар: игрок в прыжке движется навстречу падающему мячу.
+    const counter = rallyAtSpeed(speed, {
+      x: P.COURT_W / 4,
+      y: P.COURT_H - 60 - P.BODY_H - 2 * P.HEAD_R - P.BALL_R + 2,
+      vx: 0,
+      vy: 100,
+    });
+    counter.players.left.y = P.COURT_H - 60;
+    counter.players.left.vy = -600;
+    stepBallTime(counter, speed);
+    assert.ok(Math.abs(Math.hypot(counter.ball.vx, counter.ball.vy)
+      - P.BALL_NORMAL_SPEED * P.COUNTER_MULT) < 1e-6,
+    `встречный удар даёт увеличенную скорость (${speed}x)`);
+
+    // Скорость встречного удара не накапливается от входящей.
+    for (const incoming of [100, 800]) {
+      const acc = rallyAtSpeed(speed, {
+        x: P.COURT_W / 4,
+        y: P.COURT_H - 60 - P.BODY_H - 2 * P.HEAD_R - P.BALL_R + 2,
+        vx: 0,
+        vy: incoming,
+      });
+      acc.players.left.y = P.COURT_H - 60;
+      acc.players.left.vy = -600;
+      stepBallTime(acc, speed);
+      assert.ok(Math.abs(Math.hypot(acc.ball.vx, acc.ball.vy)
+        - P.BALL_NORMAL_SPEED * P.COUNTER_MULT) < 1e-6,
+      `встречный удар при входящей ${incoming} не накапливает скорость (${speed}x)`);
+    }
+  }
+});
+
 test('скорость игры по умолчанию — 1', () => {
   assert.equal(createGame().params.GAME_SPEED, 1);
-  assert.equal(createGame(1, {}, { settings: { speed: 1 } }).params.GAME_SPEED, 1);
+  assert.equal(createGame(1, {}, { settings: {} }).params.GAME_SPEED, 1);
+  assert.equal(createGame(1, {}, { settings: { speed: 1.5 } }).params.GAME_SPEED, 1.5);
+  assert.equal(createGame(1, {}, { settings: { speed: 2 } }).params.GAME_SPEED, 2);
 });
 
-test('на скорости 2 игроки и мяч проходят вдвое больше, чем на скорости 1', () => {
+test('скорость ускоряет только мяч: игроки идут на 1x, мяч — в 1,5 и 2 раза', () => {
   const base = shiftsAtSpeed(1);
+  const oneAndHalf = shiftsAtSpeed(1.5);
   const fast = shiftsAtSpeed(2);
 
-  assert.ok(Math.abs(base.player - P.PLAYER_SPEED * 0.1) < 1e-6,
-    'на скорости 1 игрок проходит PLAYER_SPEED × время');
+  const playerShift = P.PLAYER_SPEED * 0.1;
+  for (const [label, shift] of [['1x', base], ['1,5x', oneAndHalf], ['2x', fast]]) {
+    assert.ok(Math.abs(shift.player - playerShift) < 1e-6,
+      `на ${label} игрок проходит PLAYER_SPEED × время`);
+  }
   assert.ok(base.ball > 0, 'мяч сдвинулся');
-  assert.ok(Math.abs(fast.player - 2 * base.player) < 1e-6,
-    `игрок: ${fast.player.toFixed(3)} против ${(2 * base.player).toFixed(3)}`);
-  assert.ok(Math.abs(fast.ball - 2 * base.ball) < 1e-6,
-    `мяч: ${fast.ball.toFixed(3)} против ${(2 * base.ball).toFixed(3)}`);
+  for (const [label, shift, factor] of [['1,5x', oneAndHalf, 1.5], ['2x', fast, 2]]) {
+    assert.ok(Math.abs(shift.ball - factor * base.ball) < 1e-6,
+      `на ${label} мяч проходит в ${factor} раза больше`);
+  }
 });
 
-test('на скорости 1,5 игроки и мяч проходят в полтора раза больше', () => {
-  const base = shiftsAtSpeed(1);
-  const fast = shiftsAtSpeed(1.5);
+test('прыжок одинаков по высоте и длительности на всех скоростях', () => {
+  /** Прыжок левого игрока в фазе подачи: высота и число кадров до земли. */
+  function jumpProfile(speed, hz = 60) {
+    const g = createGame(1, {}, { mode: 'vs-human', settings: { speed } });
+    g.players.left.x = ZONE_LEFT.minX; // вдали от подвешенного мяча
+    const jump = { left: false, right: false, jump: true };
+    step(g, 1 / hz, jump, IDLE);
 
-  assert.ok(Math.abs(fast.player - 1.5 * base.player) < 1e-6, 'игрок');
-  assert.ok(Math.abs(fast.ball - 1.5 * base.ball) < 1e-6, 'мяч');
+    let maxHeight = P.COURT_H - g.players.left.y;
+    let frames = 1;
+    while (g.players.left.y < P.COURT_H && frames < 500) {
+      step(g, 1 / hz, IDLE, IDLE);
+      maxHeight = Math.max(maxHeight, P.COURT_H - g.players.left.y);
+      frames++;
+    }
+    return { maxHeight, frames };
+  }
+
+  const base = jumpProfile(1);
+  const expected = (P.JUMP_SPEED * P.JUMP_SPEED) / (2 * P.GRAVITY);
+  for (const [label, speed] of [['1,5x', 1.5], ['2x', 2]]) {
+    const profile = jumpProfile(speed);
+    assert.ok(Math.abs(profile.maxHeight - base.maxHeight) < 3,
+      `высота прыжка на ${label}: ${profile.maxHeight.toFixed(2)} против ${base.maxHeight.toFixed(2)}`);
+    assert.equal(profile.frames, base.frames, `длительность прыжка на ${label}`);
+  }
+  assert.ok(Math.abs(base.maxHeight - expected) < 5,
+    `высота прыжка ${base.maxHeight.toFixed(1)} px, ожидалось ${expected.toFixed(1)} px`);
+});
+
+test('форма траектории мяча сохраняется, а темп растёт вместе со скоростью', () => {
+  /** Точки траектории через одинаковые интервалы времени мяча. */
+  function trajectory(speed) {
+    const g = createGame(1, {}, { mode: 'vs-human', settings: { speed } });
+    g.phase = 'rally';
+    Object.assign(g.ball, { x: 300, y: 150, vx: 100, vy: -200 });
+    const points = [];
+    for (let i = 0; i < 20; i++) {
+      // Шаг реального времени выбран так, чтобы мяч прошёл SUBSTEP времени.
+      step(g, P.SUBSTEP / speed, IDLE, IDLE);
+      points.push({ x: g.ball.x, y: g.ball.y });
+    }
+    return points;
+  }
+
+  const slow = trajectory(1);
+  for (const speed of [1.5, 2]) {
+    const fast = trajectory(speed);
+    for (let i = 0; i < slow.length; i++) {
+      assert.ok(Math.abs(fast[i].x - slow[i].x) < 1e-9
+        && Math.abs(fast[i].y - slow[i].y) < 1e-9,
+      `точка ${i} на скорости ${speed}x совпадает с 1x в том же времени мяча`);
+    }
+  }
 });
 
 test('скорость игры не меняет размеры площадки и фигур', () => {
   const base = createGame(1, {}, { settings: { speed: 1 } }).params;
-  const fast = createGame(1, {}, { settings: { speed: 2 } }).params;
-  for (const key of ['COURT_W', 'COURT_H', 'NET_W', 'NET_H', 'BODY_H', 'HEAD_R', 'BALL_R']) {
-    assert.equal(fast[key], base[key], `размер ${key} не изменился`);
+  for (const speed of [1.5, 2]) {
+    const fast = createGame(1, {}, { settings: { speed } }).params;
+    for (const key of ['COURT_W', 'COURT_H', 'NET_W', 'NET_H', 'BODY_H', 'HEAD_R', 'BALL_R']) {
+      assert.equal(fast[key], base[key], `размер ${key} не изменился (${speed}x)`);
+    }
   }
 });
 
 test('правила на ускоренной скорости те же: четвёртое касание — проигрыш очка', () => {
-  const g = createGame(1, {}, { mode: 'vs-human', settings: { speed: 2 } });
-  g.phase = 'rally';
-  Object.assign(g.ball, {
-    x: P.COURT_W / 4, y: STAND_CONTACT_Y + 2, vx: 0, vy: 100,
-  });
+  for (const speed of [1.5, 2]) {
+    const g = createGame(1, {}, { mode: 'vs-human', settings: { speed } });
+    g.phase = 'rally';
+    Object.assign(g.ball, {
+      x: P.COURT_W / 4, y: STAND_CONTACT_Y + 2, vx: 0, vy: 100,
+    });
 
-  let t = 0;
-  while (g.phase === 'rally' && t < 60) {
-    step(g, 0.05, IDLE, IDLE); // 0,05 с реального времени = 0,1 с партии
-    t += 0.05;
+    let t = 0;
+    while (g.phase === 'rally' && t < 60) {
+      // Шаг реального времени даёт мячу 0,1 с партии.
+      step(g, 0.05, IDLE, IDLE);
+      t += 0.05;
+    }
+    assert.equal(g.score.right, 1, `очко получает соперник (${speed}x)`);
+    assert.equal(g.phase, 'serve', `мяч подвешен для новой подачи (${speed}x)`);
+    assert.equal(g.serveSide, 'left', `подаёт проигравшая сторона (${speed}x)`);
   }
-  assert.equal(g.score.right, 1, 'очко получает соперник');
-  assert.equal(g.phase, 'serve', 'мяч подвешен для новой подачи');
-  assert.equal(g.serveSide, 'left', 'подаёт проигравшая сторона');
 });
 
 test('правила на ускоренной скорости те же: мяч на полу — очко сопернику', () => {
-  const g = createGame(1, {}, { mode: 'vs-human', settings: { speed: 2 } });
-  g.phase = 'rally';
-  Object.assign(g.ball, {
-    x: (P.COURT_W * 3) / 4, y: P.COURT_H - P.BALL_R + 1, vx: 0, vy: 0,
-  });
+  for (const speed of [1.5, 2]) {
+    const g = createGame(1, {}, { mode: 'vs-human', settings: { speed } });
+    g.phase = 'rally';
+    Object.assign(g.ball, {
+      x: (P.COURT_W * 3) / 4, y: P.COURT_H - P.BALL_R + 1, vx: 0, vy: 0,
+    });
 
-  step(g, 0.05, IDLE, IDLE);
-  assert.equal(g.score.left, 1, 'очко левому игроку');
-  assert.equal(g.phase, 'serve');
-  assert.equal(g.serveSide, 'right');
+    step(g, 0.05, IDLE, IDLE);
+    assert.equal(g.score.left, 1, `очко левому игроку (${speed}x)`);
+    assert.equal(g.phase, 'serve', `партия перешла к подаче (${speed}x)`);
+    assert.equal(g.serveSide, 'right', `подаёт проигравший (${speed}x)`);
+  }
 });
 
 // ==== ИИ на крайних настройках ====
@@ -1332,88 +1499,344 @@ function aiServeGame(side, settings) {
 }
 
 test('ИИ на углах пределов: подача перелетает сетку и приносит очко', () => {
-  for (const settings of AI_CORNERS) {
-    for (const side of ['left', 'right']) {
-      const label = `${JSON.stringify(settings)}, сторона ИИ ${side}`;
-      const g = aiServeGame(side, settings);
-      assert.equal(g.phase, 'serve', `подача у ИИ (${label})`);
-      assert.equal(g.serveSide, side, `подаёт ИИ (${label})`);
+  for (const speed of [1.5, 2]) {
+    for (const hz of [30, 60]) {
+      for (const corner of AI_CORNERS) {
+        const settings = { ...corner, speed };
+        for (const side of ['left', 'right']) {
+          const label = `${JSON.stringify(settings)}, ${hz} Гц, сторона ИИ ${side}`;
+          const g = aiServeGame(side, settings);
+          assert.equal(g.phase, 'serve', `подача у ИИ (${label})`);
+          assert.equal(g.serveSide, side, `подаёт ИИ (${label})`);
 
-      let steps = 0;
-      while (g.phase === 'serve' && steps < 1200) {
-        step(g, P.SUBSTEP, IDLE, IDLE);
-        steps++;
-      }
-      assert.equal(g.phase, 'rally', `ИИ выполнил подачу (${label})`);
+          let steps = 0;
+          while (g.phase === 'serve' && steps < 1200) {
+            step(g, 1 / hz, IDLE, IDLE);
+            steps++;
+          }
+          assert.equal(g.phase, 'rally', `ИИ выполнил подачу (${label})`);
+          const servedTowardOpponent = side === 'left' ? g.ball.vx > 0 : g.ball.vx < 0;
+          assert.ok(servedTowardOpponent, `подача полетела к сопернику (${label})`);
 
-      let t = 0;
-      while (g.phase === 'rally' && t < 30) {
-        step(g, P.SUBSTEP, IDLE, IDLE);
-        t += P.SUBSTEP;
-      }
-      assert.equal(g.score[side], 1,
-        `мяч упал на половине человека (${label})`);
-    }
-  }
-});
-
-test('решения ИИ зеркальны на углах пределов', () => {
-  for (const settings of AI_CORNERS) {
-    const scenario = (side) => {
-      const g = createGame(1, {}, {
-        mode: 'vs-ai',
-        humanSide: side === 'left' ? 'right' : 'left',
-        settings,
-      });
-      const pp = g.params;
-      g.phase = 'rally';
-      const mirror = (x) => (side === 'left' ? pp.COURT_W - x : x);
-      Object.assign(g.ball, {
-        x: mirror(pp.COURT_W * 0.8),
-        y: pp.COURT_H * 0.25,
-        vx: side === 'left' ? -120 : 120,
-        vy: 0,
-      });
-      g.players[side].x = mirror(pp.COURT_W * 0.85);
-      return g;
-    };
-
-    const right = decideAiInput(scenario('right'), 'right');
-    const left = decideAiInput(scenario('left'), 'left');
-    const label = JSON.stringify(settings);
-    assert.equal(left.jump, right.jump, `прыжок совпадает (${label})`);
-    assert.equal(left.left, right.right, `движение влево зеркально вправо (${label})`);
-    assert.equal(left.right, right.left, `движение вправо зеркально влево (${label})`);
-  }
-});
-
-test('ИИ на углах пределов не выходит за свою половину', () => {
-  for (const settings of AI_CORNERS) {
-    for (const side of ['left', 'right']) {
-      const g = createGame(1, {}, {
-        mode: 'vs-ai',
-        humanSide: side === 'left' ? 'right' : 'left',
-        settings,
-      });
-      const pp = g.params;
-      const zone = zoneOf(side, pp);
-      const label = `${JSON.stringify(settings)}, сторона ИИ ${side}`;
-
-      // Мяч по очереди падает у самой стены ИИ и у самой сетки.
-      for (const ballX of [side === 'left' ? pp.BALL_R + 5 : pp.COURT_W - pp.BALL_R - 5,
-        side === 'left' ? zone.maxX - 20 : zone.minX + 20]) {
-        g.phase = 'rally';
-        g.touches.left = 0;
-        g.touches.right = 0;
-        Object.assign(g.ball, { x: ballX, y: pp.COURT_H * 0.3, vx: 0, vy: 0 });
-        for (let i = 0; i < 400 && g.phase === 'rally'; i++) {
-          step(g, P.SUBSTEP, IDLE, IDLE);
-          const x = g.players[side].x;
-          assert.ok(x >= zone.minX - 1e-9 && x <= zone.maxX + 1e-9,
-            `ИИ остаётся в своей зоне: x=${x.toFixed(1)} (${label})`);
+          let t = 0;
+          while (g.phase === 'rally' && t < 30) {
+            step(g, 1 / hz, IDLE, IDLE);
+            t += 1 / hz;
+          }
+          assert.equal(g.score[side], 1,
+            `мяч упал на половине человека (${label})`);
         }
       }
     }
   }
 });
 
+test('решения ИИ зеркальны на углах пределов', () => {
+  for (const speed of [1.5, 2]) {
+    for (const corner of AI_CORNERS) {
+      const settings = { ...corner, speed };
+      const scenario = (side) => {
+        const g = createGame(1, {}, {
+          mode: 'vs-ai',
+          humanSide: side === 'left' ? 'right' : 'left',
+          settings,
+        });
+        const pp = g.params;
+        g.phase = 'rally';
+        const mirror = (x) => (side === 'left' ? pp.COURT_W - x : x);
+        Object.assign(g.ball, {
+          x: mirror(pp.COURT_W * 0.8),
+          y: pp.COURT_H * 0.25,
+          vx: side === 'left' ? -120 : 120,
+          vy: 0,
+        });
+        g.players[side].x = mirror(pp.COURT_W * 0.85);
+        return g;
+      };
+
+      const right = decideAiInput(scenario('right'), 'right');
+      const left = decideAiInput(scenario('left'), 'left');
+      const label = `${JSON.stringify(settings)}`;
+      assert.equal(left.jump, right.jump, `прыжок совпадает (${label})`);
+      assert.equal(left.left, right.right, `движение влево зеркально вправо (${label})`);
+      assert.equal(left.right, right.left, `движение вправо зеркально влево (${label})`);
+    }
+  }
+});
+
+test('ИИ на углах пределов не выходит за свою половину', () => {
+  for (const speed of [1.5, 2]) {
+    for (const corner of AI_CORNERS) {
+      const settings = { ...corner, speed };
+      for (const side of ['left', 'right']) {
+        const g = createGame(1, {}, {
+          mode: 'vs-ai',
+          humanSide: side === 'left' ? 'right' : 'left',
+          settings,
+        });
+        const pp = g.params;
+        const zone = zoneOf(side, pp);
+        const label = `${JSON.stringify(settings)}, сторона ИИ ${side}`;
+
+        // Мяч по очереди падает у самой стены ИИ и у самой сетки.
+        for (const ballX of [side === 'left' ? pp.BALL_R + 5 : pp.COURT_W - pp.BALL_R - 5,
+          side === 'left' ? zone.maxX - 20 : zone.minX + 20]) {
+          g.phase = 'rally';
+          g.touches.left = 0;
+          g.touches.right = 0;
+          Object.assign(g.ball, { x: ballX, y: pp.COURT_H * 0.3, vx: 0, vy: 0 });
+          for (let i = 0; i < 400 && g.phase === 'rally'; i++) {
+            step(g, 1 / 60, IDLE, IDLE);
+            const x = g.players[side].x;
+            assert.ok(x >= zone.minX - 1e-9 && x <= zone.maxX + 1e-9,
+              `ИИ остаётся в своей зоне: x=${x.toFixed(1)} (${label})`);
+          }
+        }
+      }
+    }
+  }
+});
+
+
+// ==== ИИ при ускоренном мяче ====
+
+test('подача ИИ с настройками по умолчанию работает на 30 и 60 Гц', () => {
+  for (const speed of [1, 1.5, 2]) {
+    for (const hz of [30, 60]) {
+      for (const side of ['left', 'right']) {
+        const label = `${speed}x, ${hz} Гц, сторона ИИ ${side}`;
+        const settings = { ...DEFAULT_SETTINGS, speed };
+        const g = aiServeGame(side, settings);
+
+        let frames = 0;
+        while (g.phase === 'serve' && frames < 1200) {
+          step(g, 1 / hz, IDLE, IDLE);
+          frames++;
+        }
+        assert.equal(g.phase, 'rally', `ИИ выполнил подачу (${label})`);
+        const towardOpponent = side === 'left' ? g.ball.vx > 0 : g.ball.vx < 0;
+        assert.ok(towardOpponent, `подача полетела к сопернику (${label})`);
+
+        let t = 0;
+        while (g.phase === 'rally' && t < 30) {
+          step(g, 1 / hz, IDLE, IDLE);
+          t += 1 / hz;
+        }
+        assert.equal(g.score[side], 1, `подача принесла очко (${label})`);
+      }
+    }
+  }
+});
+
+test('ИИ прыгает под ускоренный мяч к вершине прыжка', () => {
+  for (const speed of [1.5, 2]) {
+    for (const hz of [30, 60]) {
+      const label = `${speed}x, ${hz} Гц`;
+      const g = createGame(1, {}, {
+        mode: 'vs-ai',
+        humanSide: 'left',
+        settings: { speed },
+      });
+      const pp = g.params;
+      g.phase = 'rally';
+
+      // Мяч придёт на высоту удара в прыжке ровно через реальное время
+      // timeToApex; время мяча при этом в `speed` раз больше.
+      const timeToApex = pp.JUMP_SPEED / pp.GRAVITY;
+      const apex = (pp.JUMP_SPEED * pp.JUMP_SPEED) / (2 * pp.GRAVITY);
+      const jumpY = pp.COURT_H - pp.BODY_H - pp.HEAD_R - apex - pp.HEAD_R - pp.BALL_R;
+      const tBall = timeToApex * speed;
+      const startX = 200;
+      const contactX = 630;
+      const startY = 400;
+      const vy = (jumpY - startY - 0.5 * pp.GRAVITY * tBall * tBall) / tBall;
+      const vx = (contactX - startX) / tBall;
+      Object.assign(g.ball, { x: startX, y: startY, vx, vy });
+      g.players.left.x = 48;
+      g.players.right.x = contactX;
+
+      assert.equal(decideAiInput(g, 'right', 1 / hz).jump, true,
+        `ИИ прыгает под ускоренный мяч (${label})`);
+
+      let touched = false;
+      let maxHead = 0;
+      let frames = 0;
+      while (g.phase === 'rally' && frames < Math.round(5 * hz) && !touched) {
+        const before = g.touches.right;
+        step(g, 1 / hz, IDLE, IDLE);
+        maxHead = Math.max(maxHead, pp.COURT_H - g.players.right.y);
+        if (g.touches.right > before) touched = true;
+        frames++;
+      }
+      assert.ok(touched, `ИИ коснулся ускоренного мяча (${label})`);
+      assert.ok(Math.abs(maxHead - apex) < 20,
+        `голова у вершины прыжка: ${maxHead.toFixed(1)} px при ${apex.toFixed(1)} px (${label})`);
+    }
+  }
+});
+
+test('ИИ выбирает точку встречи с ускоренным мячом, а не текущую позицию', () => {
+  for (const speed of [1.5, 2]) {
+    const g = createGame(1, {}, {
+      mode: 'vs-ai',
+      humanSide: 'left',
+      settings: { speed },
+    });
+    g.phase = 'rally';
+    // Мяч уходит к правой стене и вернётся левее текущей позиции ИИ.
+    Object.assign(g.ball, { x: 700, y: 150, vx: 300, vy: 0 });
+    g.players.right.x = 700;
+
+    const input = decideAiInput(g, 'right', 1 / 60);
+    assert.equal(input.left, true,
+      `ИИ идёт к предсказанной точке после отскока (${speed}x)`);
+    assert.equal(input.right, false, `ИИ не идёт к текущему мячу (${speed}x)`);
+  }
+});
+
+test('решения ИИ зеркальны на ускоренном мяче', () => {
+  for (const speed of [1.5, 2]) {
+    function scenario(side) {
+      const g = createGame(1, {}, {
+        mode: 'vs-ai',
+        humanSide: side === 'left' ? 'right' : 'left',
+        settings: { speed },
+      });
+      g.phase = 'rally';
+      const mirror = (x) => (side === 'left' ? P.COURT_W - x : x);
+      Object.assign(g.ball, {
+        x: mirror(650),
+        y: 150,
+        vx: side === 'left' ? -120 : 120,
+        vy: 0,
+      });
+      g.players[side].x = mirror(700);
+      return g;
+    }
+
+    const right = decideAiInput(scenario('right'), 'right');
+    const left = decideAiInput(scenario('left'), 'left');
+    assert.equal(left.jump, right.jump, `прыжок совпадает (${speed}x)`);
+    assert.equal(left.left, right.right, `влево зеркально вправо (${speed}x)`);
+    assert.equal(left.right, right.left, `вправо зеркально влево (${speed}x)`);
+  }
+});
+
+test('удар ИИ по достижимому мячу на 1,5x и 2x отправляет мяч через сетку', () => {
+  for (const speed of [1.5, 2]) {
+    for (const hz of [30, 60]) {
+      const label = `${speed}x, ${hz} Гц`;
+      const g = createGame(1, {}, {
+        mode: 'vs-ai',
+        humanSide: 'left',
+        settings: { speed },
+      });
+      const pp = g.params;
+      g.phase = 'rally';
+      Object.assign(g.ball, { x: 600, y: 120, vx: 0, vy: 0 });
+      g.players.right.x = 600;
+      g.players.left.x = 48;
+
+      let touched = false;
+      let frames = 0;
+      while (g.phase === 'rally' && frames < Math.round(5 * hz) && !touched) {
+        const before = g.touches.right;
+        step(g, 1 / hz, IDLE, IDLE);
+        if (g.touches.right > before) touched = true;
+        frames++;
+      }
+      assert.ok(touched, `ИИ коснулся достижимого мяча (${label})`);
+      assert.ok(g.touches.right === 1, `касание ИИ одно (${label})`);
+
+      let crossed = false;
+      let maxTouches = g.touches.right;
+      let t = 0;
+      while (g.phase === 'rally' && t < 10 && !crossed) {
+        step(g, 1 / hz, IDLE, IDLE);
+        maxTouches = Math.max(maxTouches, g.touches.right);
+        t += 1 / hz;
+        if (g.ball.x < pp.COURT_W / 2) crossed = true;
+      }
+      assert.ok(crossed, `после удара мяч перелетел сетку (${label})`);
+      assert.equal(maxTouches, 1, `ИИ не жонглирует мяч (${label})`);
+    }
+  }
+});
+
+test('на подлёте к ускоренному мячу ИИ не мелькает при 30 и 60 Гц', () => {
+  const scenarios = [
+    { name: 'падение сверху', ball: { x: 600, y: 120, vx: 0, vy: 0 }, px: 600 },
+    { name: 'полёт к сетке', ball: { x: 450, y: 150, vx: 100, vy: 0 }, px: 700 },
+    { name: 'дуга', ball: { x: 350, y: 250, vx: 170, vy: -300 }, px: 650 },
+    { name: 'отскок от стены', ball: { x: 700, y: 150, vx: 300, vy: 0 }, px: 750 },
+  ];
+
+  for (const speed of [1.5, 2]) {
+    for (const hz of [30, 60]) {
+      for (const scenario of scenarios) {
+        const label = `${speed}x, ${hz} Гц, ${scenario.name}`;
+        const g = createGame(1, {}, {
+          mode: 'vs-ai',
+          humanSide: 'left',
+          settings: { speed },
+        });
+        g.phase = 'rally';
+        Object.assign(g.ball, scenario.ball);
+        g.players.right.x = scenario.px;
+
+        let touched = false;
+        let frames = 0;
+        let prevFrameDir = 0;
+        let adjacentFlips = 0;
+        let lastNonZeroDir = 0;
+        let directionChanges = 0;
+        const dirs = [];
+
+        while (g.phase === 'rally' && frames < Math.round(4 * hz) && !touched) {
+          const input = decideAiInput(g, 'right', 1 / hz);
+          const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+          dirs.push(dir === 0 ? '.' : dir > 0 ? 'R' : 'L');
+
+          if (dir !== 0) {
+            if (prevFrameDir !== 0 && dir === -prevFrameDir) adjacentFlips++;
+            if (lastNonZeroDir !== 0 && dir !== lastNonZeroDir) directionChanges++;
+            lastNonZeroDir = dir;
+          }
+          prevFrameDir = dir;
+
+          const before = g.touches.right;
+          step(g, 1 / hz, IDLE, IDLE);
+          if (g.touches.right > before) touched = true;
+          frames++;
+        }
+
+        const sequence = dirs.join('');
+        assert.ok(touched, `ИИ дошёл до мяча (${label}): ${sequence}`);
+        assert.equal(adjacentFlips, 0,
+          `нет разворотов между соседними кадрами (${label}): ${sequence}`);
+        assert.ok(directionChanges <= 1,
+          `не больше одного перехода к разбегу (${label}): ${sequence}`);
+      }
+    }
+  }
+});
+
+test('скорость игрока ИИ равна AI_SPEED на всех скоростях', () => {
+  for (const speed of [1, 1.5, 2]) {
+    const g = createGame(1, {}, {
+      mode: 'vs-ai',
+      humanSide: 'left',
+      settings: { speed },
+    });
+    g.phase = 'rally';
+    Object.assign(g.ball, { x: 200, y: 300, vx: 0, vy: 0 });
+    g.players.right.x = 700;
+
+    const dt = 1 / 60;
+    const startX = g.players.right.x;
+    step(g, dt, IDLE, IDLE);
+    const shift = startX - g.players.right.x;
+    assert.ok(Math.abs(shift - P.AI_SPEED * dt) < 1e-9,
+      `ИИ прошёл AI_SPEED × dt за кадр (${speed}x): ${shift.toFixed(3)}`);
+  }
+});

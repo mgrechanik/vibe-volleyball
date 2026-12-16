@@ -9,7 +9,7 @@ export const PARAMS = {
   COURT_W: 800,          // ширина площадки, px
   COURT_H: 600,          // высота площадки, px
   NET_W: 8,              // толщина сетки, px
-  NET_H: 280,            // высота сетки от пола, px
+  NET_H: 350,            // высота сетки от пола, px
   BODY_H: 140,           // высота тела игрока, px
   HEAD_R: 48,            // радиус головы игрока, px
   BALL_R: 36,            // радиус мяча, px
@@ -43,7 +43,10 @@ export const PARAMS = {
   AI_AIM_RANGE: 15,      // с какого расстояния до касания ИИ разбегается к сетке, px
   AI_JUMP_SLACK: 0.05,   // допуск по времени до контакта для прыжка, с
 
-  // Скорость игры: множитель шага времени в step (1, 1.5 или 2).
+  // Скорость игры: множитель времени мяча (1, 1.5 или 2).
+  // Игроки всегда двигаются и прыгают в реальном времени (скорость 1x).
+  // Настройка скорости временно скрыта в интерфейсе, поэтому партия из UI
+  // идёт со скоростью 1x.
   GAME_SPEED: 1,
 
   // Максимальный физический подшаг (защита от туннелирования), с.
@@ -51,12 +54,14 @@ export const PARAMS = {
 };
 
 // ==== НАСТРОЙКИ ИГРЫ ====
-// Значения по умолчанию — текущие размеры площадки и скорость 1x.
+// Значения по умолчанию — сетка 350 px и скорость игры 1x.
+// Настройка скорости временно скрыта в интерфейсе, но логика по-прежнему
+// поддерживает явные значения 1, 1.5 и 2; по умолчанию — 1.
 export const DEFAULT_SETTINGS = Object.freeze({
   halfWidth: 400,   // ширина половины, на которой ходит один игрок, px
   courtHeight: 600, // высота площадки, px
-  netHeight: 280,   // высота сетки от пола, px
-  speed: 1,         // скорость игры
+  netHeight: 350,   // высота сетки от пола, px
+  speed: 1,         // скорость игры (ускоряет только мяч)
 });
 
 export const SETTINGS_LIMITS = Object.freeze({
@@ -273,7 +278,7 @@ function collideNet(ball, params) {
  */
 function collideHead(ball, p, params) {
   const { BODY_H, HEAD_R, BALL_R, BALL_NORMAL_SPEED, COUNTER_MULT,
-    HIT_ANGLE, HIT_SPREAD } = params;
+    HIT_ANGLE, HIT_SPREAD, GAME_SPEED } = params;
   const hx = p.x;
   const hy = p.y - BODY_H - HEAD_R;
   const dx = ball.x - hx;
@@ -291,12 +296,18 @@ function collideHead(ball, p, params) {
   ball.x = hx + nx * minDist;
   ball.y = hy + ny * minDist;
 
+  // Мяч живёт во времени мяча, а игрок — в реальном времени. Переводим
+  // скорость игрока во время мяча, чтобы правила удара не зависели от
+  // скорости игры.
+  const playerVx = p.vx / GAME_SPEED;
+  const playerVy = p.vy / GAME_SPEED;
+
   // Встречный удар: игрок в момент касания движется против полёта мяча.
-  const counter = p.vx * ball.vx + p.vy * ball.vy < 0;
+  const counter = playerVx * ball.vx + playerVy * ball.vy < 0;
 
   // Касание есть, но скорости уже расходятся — повторного удара нет.
-  const rvx = ball.vx - p.vx;
-  const rvy = ball.vy - p.vy;
+  const rvx = ball.vx - playerVx;
+  const rvy = ball.vy - playerVy;
   if (rvx * nx + rvy * ny >= 0) return 'touch';
 
   // Модуль скорости задаётся константами и не накапливается от удара
@@ -389,12 +400,13 @@ function predictContact(ball, y, params) {
 
 /**
  * Решение ИИ для игрока стороны side: чистая функция от состояния партии.
+ * dt — реальный шаг кадра, с (необязателен; без него порог — AI_DEADZONE).
  * Возвращает снимок ввода { left, right, jump }.
  */
-export function decideAiInput(game, side = 'right') {
+export function decideAiInput(game, side = 'right', dt = 0) {
   const { BODY_H, HEAD_R, BALL_R, GRAVITY, JUMP_SPEED, COURT_W, COURT_H,
     AI_SPEED, AI_DEADZONE, AI_SERVE_TAKEOFF, AI_AIM_OFFSET,
-    AI_AIM_RANGE, AI_JUMP_SLACK, SUBSTEP } = game.params;
+    AI_AIM_RANGE, AI_JUMP_SLACK, SUBSTEP, GAME_SPEED } = game.params;
   const p = game.players[side];
   const ball = game.ball;
   const input = { left: false, right: false, jump: false };
@@ -412,10 +424,14 @@ export function decideAiInput(game, side = 'right') {
     return side === 'left' ? x <= COURT_W / 2 : x >= COURT_W / 2;
   }
 
+  // Порог остановки не меньше шага игрока за кадр: иначе на 30 Гц ИИ
+  // перелетает цель и в следующем кадре разворачивается обратно (мелькает).
+  const stopZone = Math.max(AI_DEADZONE, AI_SPEED * Math.max(dt, 0));
+
   /** Команда движения к точке x (с «мёртвой зоной», чтобы не дёргаться). */
-  function moveTo(x) {
-    if (x - p.x > AI_DEADZONE) input.right = true;
-    else if (p.x - x > AI_DEADZONE) input.left = true;
+  function moveTo(x, deadzone = stopZone) {
+    if (x - p.x > deadzone) input.right = true;
+    else if (p.x - x > deadzone) input.left = true;
   }
 
   if (game.phase === 'serve') {
@@ -430,11 +446,11 @@ export function decideAiInput(game, side = 'right') {
       const takeoff = toNet > 0
         ? Math.max(ball.x - AI_SERVE_TAKEOFF, bounds.minX)
         : Math.min(ball.x + AI_SERVE_TAKEOFF, bounds.maxX);
-      if (Math.abs(p.x - takeoff) <= AI_DEADZONE) {
+      if (Math.abs(p.x - takeoff) <= stopZone) {
         moveToNet(); // разбег к сетке придаёт мячу направление к сопернику
         input.jump = true;
       } else {
-        moveTo(takeoff);
+        moveTo(takeoff, stopZone);
       }
       return input;
     }
@@ -451,11 +467,20 @@ export function decideAiInput(game, side = 'right') {
   const jumpY = COURT_H - BODY_H - HEAD_R - apex - gap; // мяч над головой в вершине прыжка
   const standY = COURT_H - BODY_H - HEAD_R - gap; // мяч над головой стоящего игрока
 
-  const jumpContact = predictContact(ball, jumpY, game.params);
-  const standContact = predictContact(ball, standY, game.params);
+  // predictContact возвращает время мяча; переводим его в реальные секунды,
+  // потому что прыжок и скорость игрока идут в реальном времени.
+  const jumpContactRaw = predictContact(ball, jumpY, game.params);
+  const standContactRaw = predictContact(ball, standY, game.params);
+  const jumpContact = jumpContactRaw
+    ? { x: jumpContactRaw.x, t: jumpContactRaw.t / GAME_SPEED }
+    : null;
+  const standContact = standContactRaw
+    ? { x: standContactRaw.x, t: standContactRaw.t / GAME_SPEED }
+    : null;
   // Прыжок возможен, если мяч придёт на высоту удара не раньше, чем игрок
   // выйдет в вершину прыжка.
-  const canJump = jumpContact !== null && jumpContact.t >= timeToApex - SUBSTEP;
+  const canJump = jumpContact !== null
+    && jumpContact.t >= timeToApex - SUBSTEP / GAME_SPEED;
   const contact = canJump ? jumpContact : standContact;
 
   // Точка, к которой идём: где мяч окажется на высоте удара. Если мяч уже
@@ -468,7 +493,14 @@ export function decideAiInput(game, side = 'right') {
   // Прицел: мяч на расстоянии касания от головы — бьём с движением к сетке,
   // тогда удар отправит мяч на половину соперника.
   const dist = Math.hypot(ball.x - p.x, ball.y - headY);
-  if (dist <= gap + AI_AIM_RANGE) {
+  // На низкой частоте кадров мяч за кадр может пролететь больше AI_AIM_RANGE.
+  // Проверяем и его положение в конце кадра, чтобы ИИ начал движение к
+  // сетке до касания и не бил мяч вертикально стоя на месте.
+  const frameBallT = Math.max(dt, 0) * GAME_SPEED;
+  const nextBallX = ball.x + ball.vx * frameBallT;
+  const nextBallY = ball.y + (ball.vy + GRAVITY * frameBallT) * frameBallT;
+  const nextDist = Math.hypot(nextBallX - p.x, nextBallY - headY);
+  if (dist <= gap + AI_AIM_RANGE || nextDist <= gap + AI_AIM_RANGE) {
     moveToNet();
   } else if (pointX === null) {
     moveTo(homeX);
@@ -489,19 +521,20 @@ export function decideAiInput(game, side = 'right') {
 }
 
 /** Один физический подшаг: игроки, мяч, коллизии, очки. */
-function simulate(game, dt, inputs, speeds) {
-  const { COURT_W, BALL_R, GRAVITY, COURT_H } = game.params;
+function simulate(game, dtBall, inputs, speeds) {
+  const { COURT_W, BALL_R, GRAVITY, COURT_H, GAME_SPEED } = game.params;
+  const dtPlayer = dtBall / GAME_SPEED;
 
-  movePlayer(game.players.left, inputs.left, speeds.left, dt,
+  movePlayer(game.players.left, inputs.left, speeds.left, dtPlayer,
     zoneBounds('left', game.params), game.params);
-  movePlayer(game.players.right, inputs.right, speeds.right, dt,
+  movePlayer(game.players.right, inputs.right, speeds.right, dtPlayer,
     zoneBounds('right', game.params), game.params);
 
   const ball = game.ball;
   const halfBefore = ball.x < COURT_W / 2 ? 'left' : 'right';
-  ball.vy += GRAVITY * dt;
-  ball.x += ball.vx * dt;
-  ball.y += ball.vy * dt;
+  ball.vy += GRAVITY * dtBall;
+  ball.x += ball.vx * dtBall;
+  ball.y += ball.vy * dtBall;
 
   // Стены и потолок: зеркальный отскок без потерь.
   if (ball.x - BALL_R < 0) {
@@ -539,10 +572,10 @@ function simulate(game, dt, inputs, speeds) {
 }
 
 /** Подшаг фазы подачи: игроки двигаются, мяч висит до удара подающего. */
-function serveStep(game, dt, inputs, speeds) {
-  movePlayer(game.players.left, inputs.left, speeds.left, dt,
+function serveStep(game, dtPlayer, inputs, speeds) {
+  movePlayer(game.players.left, inputs.left, speeds.left, dtPlayer,
     zoneBounds('left', game.params), game.params);
-  movePlayer(game.players.right, inputs.right, speeds.right, dt,
+  movePlayer(game.players.right, inputs.right, speeds.right, dtPlayer,
     zoneBounds('right', game.params), game.params);
 
   // Автозапуска нет: розыгрыш начинается только касанием головы
@@ -561,12 +594,13 @@ const IDLE_INPUT = { left: false, right: false, jump: false };
 /**
  * Ввод обеих сторон: в режиме «человек против человека» — от людей,
  * в режиме «против ИИ» — ввод человека и решение ИИ для своей стороны.
+ * dt — реальный шаг кадра, с (нужен ИИ для устойчивого порога остановки).
  */
-function resolveInputs(game, inputLeft, inputRight) {
+function resolveInputs(game, inputLeft, inputRight, dt = 0) {
   const left = inputLeft ?? IDLE_INPUT;
   const right = inputRight ?? IDLE_INPUT;
   if (game.mode === 'vs-human') return { left, right };
-  const ai = decideAiInput(game, aiSide(game));
+  const ai = decideAiInput(game, aiSide(game), dt);
   return game.humanSide === 'left' ? { left, right: ai } : { left: ai, right };
 }
 
@@ -590,19 +624,22 @@ function resolveSpeeds(game) {
  */
 export function step(game, dt, inputLeft, inputRight) {
   if (game.phase === 'over') return game; // счёт заморожен до новой партии
-  const inputs = resolveInputs(game, inputLeft, inputRight);
+  const realDt = Math.max(dt, 0);
+  const inputs = resolveInputs(game, inputLeft, inputRight, realDt);
   const speeds = resolveSpeeds(game);
 
   // Подшаги, чтобы мяч не пролетал сквозь сетку при больших dt.
   // Фаза может смениться внутри кадра (удар по подвешенному мячу,
   // очко) — следующий подшаг идёт по новой фазе.
-  // Скорость игры равномерно ускоряет симуляцию: шаг времени умножается
-  // на неё, а подшаг SUBSTEP остаётся прежним.
-  let remaining = Math.max(dt, 0) * game.params.GAME_SPEED;
+  // Скорость игры ускоряет только время мяча: шаг мяча умножается на неё и
+  // режется подшагами SUBSTEP, а игроки в каждом подшаге получают реальное
+  // время (кусок / GAME_SPEED). Поэтому игроки всегда на скорости 1x.
+  const { GAME_SPEED, SUBSTEP } = game.params;
+  let remaining = realDt * GAME_SPEED;
   while (remaining > 0 && game.phase !== 'over') {
-    const chunk = Math.min(remaining, game.params.SUBSTEP);
+    const chunk = Math.min(remaining, SUBSTEP);
     if (game.phase === 'serve') {
-      serveStep(game, chunk, inputs, speeds);
+      serveStep(game, chunk / GAME_SPEED, inputs, speeds);
     } else {
       simulate(game, chunk, inputs, speeds);
     }

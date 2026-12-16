@@ -20,7 +20,7 @@ canvas {
   background: #11111b;
   /* Площадка может быть больше окна: вписываем холст, сохраняя пропорции. */
   max-width: 100%;
-  max-height: calc(100vh - 180px);
+  max-height: calc(100vh - 230px);
   height: auto;
 }
 
@@ -29,6 +29,18 @@ canvas {
   font-size: 0.9rem;
   max-width: 800px;
   text-align: center;
+}
+
+/* Кнопка «Новая игра» на странице: видна во время партии. */
+#new-game-button {
+  padding: 8px 12px;
+  border: 1px solid #45475a;
+  border-radius: 6px;
+  background: #89b4fa;
+  color: #11111b;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* Модальное окно «Новая игра» поверх поля. */
@@ -118,8 +130,7 @@ canvas {
   margin-top: 8px;
 }
 
-.settings__row input,
-.settings__row select {
+.settings__row input {
   width: 96px;
   padding: 4px 6px;
   border: 1px solid #45475a;

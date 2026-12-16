@@ -8,6 +8,7 @@
 </head>
 <body>
   <h1>Волейбол</h1>
+  <button id="new-game-button" type="button" hidden>Новая игра</button>
   <!-- Размеры холста задаёт src/main.js из блока констант src/game.js -->
   <canvas id="game"></canvas>
   <p class="hint">
@@ -27,11 +28,11 @@
       <fieldset class="modal__group">
         <legend>За кого играю</legend>
         <label>
-          <input type="radio" name="side" value="left" checked />
+          <input type="radio" name="side" value="left" />
           Левый игрок (зелёный)
         </label>
         <label>
-          <input type="radio" name="side" value="right" />
+          <input type="radio" name="side" value="right" checked />
           Правый игрок (розовый)
         </label>
       </fieldset>
@@ -62,15 +63,7 @@
         </label>
         <label class="settings__row">
           Высота сетки, px
-          <input id="setting-net-height" type="number" min="150" max="400" step="1" value="280" />
-        </label>
-        <label class="settings__row">
-          Скорость игры
-          <select id="setting-speed">
-            <option value="1" selected>1x</option>
-            <option value="1.5">1,5x</option>
-            <option value="2">2x</option>
-          </select>
+          <input id="setting-net-height" type="number" min="150" max="400" step="1" value="350" />
         </label>
 
         <button id="reset-settings" type="button">Сбросить по умолчанию</button>

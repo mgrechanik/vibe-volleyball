@@ -18,12 +18,12 @@ const game = createGame();
 const modal = document.getElementById('new-game');
 const resultEl = document.getElementById('result');
 const startButton = document.getElementById('start');
+const newGameButton = document.getElementById('new-game-button');
 
 // ==== Настройки игры ====
 const halfWidthInput = document.getElementById('setting-half-width');
 const courtHeightInput = document.getElementById('setting-court-height');
 const netHeightInput = document.getElementById('setting-net-height');
-const speedSelect = document.getElementById('setting-speed');
 const resetButton = document.getElementById('reset-settings');
 
 // Пределы полей — из блока констант игровой логики.
@@ -67,17 +67,18 @@ function fillSettingsFields(settings) {
   halfWidthInput.value = settings.halfWidth;
   courtHeightInput.value = settings.courtHeight;
   netHeightInput.value = settings.netHeight;
-  speedSelect.value = String(settings.speed);
   updateNetLimit();
 }
 
-/** Читает настройки из полей и приводит их к допустимым значениям. */
+/**
+ * Читает настройки из полей и приводит их к допустимым значениям.
+ * Поле скорости скрыто, поэтому normalizeSettings подставляет скорость 1x.
+ */
 function readSettingsFields() {
   return normalizeSettings({
     halfWidth: halfWidthInput.value,
     courtHeight: courtHeightInput.value,
     netHeight: netHeightInput.value,
-    speed: speedSelect.value,
   });
 }
 
@@ -115,7 +116,9 @@ function startGame() {
   running = true;
   keys.clear();
   modal.hidden = true;
+  newGameButton.hidden = false;
   resultEl.hidden = true;
+  resultEl.textContent = '';
   // Снимаем фокус с кнопки, чтобы Пробел во время партии её не нажимал.
   startButton.blur();
 }
@@ -127,10 +130,26 @@ function showResult() {
   resultEl.textContent = `Победил ${who} игрок. Счёт ${game.score.left} : ${game.score.right}.`;
   resultEl.hidden = false;
   modal.hidden = false;
+  newGameButton.hidden = true;
+  startButton.focus();
+}
+
+/**
+ * Открывает окно «Новая игра» во время партии: текущая партия замирает
+ * и остаётся на экране, пока игрок не начнёт новую.
+ */
+function openNewGame() {
+  running = false;
+  keys.clear();
+  resultEl.hidden = true;
+  resultEl.textContent = '';
+  modal.hidden = false;
+  newGameButton.hidden = true;
   startButton.focus();
 }
 
 startButton.addEventListener('click', startGame);
+newGameButton.addEventListener('click', openNewGame);
 
 // ==== Ввод ====
 // Работаем с event.code, а не с event.key: код клавиши не зависит от
