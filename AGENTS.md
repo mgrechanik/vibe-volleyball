@@ -27,6 +27,7 @@ src/game.js       — чистая игровая логика (без DOM, ле
 src/main.js       — браузерная обвязка: рендер, ввод, игровой цикл
 test/game.test.js — юнит-тесты логики
 scripts/serve.mjs — простой статический сервер (нулевые зависимости)
+scripts/build.mjs — сборка автономного build/index.html (нулевые зависимости)
 package.json      — npm-скрипты
 README.md         — документация для людей
 ```
@@ -37,6 +38,7 @@ README.md         — документация для людей
 npm test            # запустить тесты
 npm run test:watch  # тесты в режиме наблюдения
 npm start           # локальный сервер на http://localhost:8080
+npm run build       # собрать автономный build/index.html для игры без сервера
 ```
 
 Тесты запускаются встроенным раннером: `node --test`. Файлы тестов
