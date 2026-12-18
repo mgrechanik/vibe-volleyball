@@ -23,6 +23,10 @@ export const PARAMS = {
   // Скорость мяча после удара головой.
   BALL_NORMAL_SPEED: 650, // средняя скорость мяча после удара, px/с
   COUNTER_MULT: 1.5,     // множитель скорости встречного удара
+  STRONG_HIT_MULT: 1.2,  // множитель сильного удара (в воздухе на подъёме ниже порога)
+  BACK_SERVE_MULT: 1.5,  // множитель удара затылком по неподвижному мячу
+  STRONG_HEIGHT_FRACTION: 0.5, // порог сильного удара: доля высоты прыжка
+  CONTACT_GAP: 1,        // зазор, при котором мяч считается отделившимся от головы, px
 
   // Направление мяча после удара головой.
   HIT_ANGLE: 60,         // угол возвышения удара, градусы
@@ -151,10 +155,17 @@ export function createGame(seed = 2026, overrides = {}, options = {}) {
     score: { left: 0, right: 0 },
     touches: { left: 0, right: 0 }, // касания сторон в текущем розыгрыше
     players: {
-      left: { x: params.COURT_W / 4, y: params.COURT_H, vx: 0, vy: 0 },
-      right: { x: (params.COURT_W * 3) / 4, y: params.COURT_H, vx: 0, vy: 0 },
+      left: { x: params.COURT_W / 4, y: params.COURT_H, vx: 0, vy: 0, jumpLock: false },
+      right: { x: (params.COURT_W * 3) / 4, y: params.COURT_H, vx: 0, vy: 0, jumpLock: false },
     },
-    ball: { x: 0, y: 0, vx: 0, vy: 0 },
+    ball: {
+      x: 0, y: 0, vx: 0, vy: 0,
+      strong: false, // мяч летит с повышенной скоростью сильного удара
+      strongSide: null, // сторона, выполнившая сильный удар
+    },
+    // Признак текущего контакта головы с мячом: пока мяч не отделился,
+    // повторное пересечение не считается новым событием.
+    headContact: { left: { active: false }, right: { active: false } },
     serveSide: 'left',
     winner: null,
     mode, // 'vs-ai' — против ИИ, 'vs-human' — оба игрока — люди
@@ -220,8 +231,11 @@ function movePlayer(p, input, speed, dt, bounds, params) {
   if (p.x < bounds.minX) p.x = bounds.minX;
   if (p.x > bounds.maxX) p.x = bounds.maxX;
 
-  // Прыжок возможен только с земли.
-  if (input.jump && p.y === COURT_H) {
+  // Прыжок возможен только с земли. После сброса на землю зажатая клавиша
+  // игнорируется, пока её не отпустят: иначе сброс превращался бы в случайную
+  // подачу через доли секунды.
+  if (p.jumpLock && !input.jump) p.jumpLock = false;
+  if (input.jump && !p.jumpLock && p.y === COURT_H) {
     p.vy = -JUMP_SPEED;
   }
 
@@ -273,19 +287,36 @@ function collideNet(ball, params) {
 
 /**
  * Столкновение мяча с головой игрока (круг против круга).
- * Возвращает 'hit', если удар изменил скорость мяча, 'touch' — если фигуры
- * соприкоснулись без нового удара, и null, если касания нет.
+ * Возвращает событие касания или null, если события нет:
+ *  - { type: 'hit', back, strong } — удар изменил скорость мяча;
+ *  - { type: 'touch', back, strong } — фигуры соприкоснулись без нового удара.
+ * back — мяч коснулся задней части головы (обращённой к внешней стене);
+ * strong — мяч движется, а игрок в момент касания в воздухе, на подъёме
+ * и ниже порога высоты. На подаче мяч неподвижен, поэтому подача не бывает
+ * сильной (кроме особого удара затылком по неподвижному мячу).
+ * Пока мяч не отделился от головы (contact.active), повторное пересечение
+ * только выталкивает мяч наружу и нового события не порождает.
+ * На подаче (options.serve) удар задней частью головы отправляет мяч к своей
+ * боковой стене с повышенной скоростью.
  */
-function collideHead(ball, p, params) {
+function collideHead(ball, p, side, params, contact, options = {}) {
   const { BODY_H, HEAD_R, BALL_R, BALL_NORMAL_SPEED, COUNTER_MULT,
-    HIT_ANGLE, HIT_SPREAD, GAME_SPEED } = params;
+    STRONG_HIT_MULT, BACK_SERVE_MULT, STRONG_HEIGHT_FRACTION, CONTACT_GAP,
+    HIT_ANGLE, HIT_SPREAD, GAME_SPEED, COURT_H, JUMP_SPEED, GRAVITY } = params;
   const hx = p.x;
   const hy = p.y - BODY_H - HEAD_R;
   const dx = ball.x - hx;
   const dy = ball.y - hy;
   const minDist = BALL_R + HEAD_R;
   const distSq = dx * dx + dy * dy;
-  if (distSq === 0 || distSq >= minDist * minDist) return null; // нет касания
+
+  // Мяч отделился от головы: следующее касание будет новым событием.
+  const apart = minDist + CONTACT_GAP;
+  if (distSq === 0 || distSq >= apart * apart) {
+    contact.active = false;
+    return null;
+  }
+  if (distSq >= minDist * minDist) return null; // зазор есть, касания нет
 
   const dist = Math.sqrt(distSq);
   const nx = dx / dist;
@@ -295,6 +326,28 @@ function collideHead(ball, p, params) {
   // сквозь мяч, в том числе сквозь подвешенный для подачи.
   ball.x = hx + nx * minDist;
   ball.y = hy + ny * minDist;
+
+  // Продолжение того же касания: нового события нет.
+  if (contact.active) return null;
+  contact.active = true;
+
+  // Задняя часть головы — та, что обращена к внешней стене половины игрока.
+  const toNet = side === 'left' ? 1 : -1;
+  const back = nx * toNet < 0;
+
+  // Сильный удар: мяч движется (в розыгрыше; подвешенный на подаче мяч
+  // неподвижен и сильным не бьётся), игрок в воздухе, движется вверх и
+  // поднялся не выше половины высоты прыжка.
+  const moving = ball.vx !== 0 || ball.vy !== 0;
+  const strong = moving && p.y < COURT_H && p.vy < 0
+    && COURT_H - p.y
+      <= (STRONG_HEIGHT_FRACTION * JUMP_SPEED * JUMP_SPEED) / (2 * GRAVITY);
+
+  // Касание соперника снимает повышенную скорость сильного удара.
+  if (ball.strong && ball.strongSide !== side) {
+    ball.strong = false;
+    ball.strongSide = null;
+  }
 
   // Мяч живёт во времени мяча, а игрок — в реальном времени. Переводим
   // скорость игрока во время мяча, чтобы правила удара не зависели от
@@ -308,28 +361,37 @@ function collideHead(ball, p, params) {
   // Касание есть, но скорости уже расходятся — повторного удара нет.
   const rvx = ball.vx - playerVx;
   const rvy = ball.vy - playerVy;
-  if (rvx * nx + rvy * ny >= 0) return 'touch';
+  if (rvx * nx + rvy * ny >= 0) return { type: 'touch', back, strong };
 
   // Модуль скорости задаётся константами и не накапливается от удара
-  // к удару: средняя скорость обычно, множитель — при встречном ударе.
-  const speed = counter
-    ? BALL_NORMAL_SPEED * COUNTER_MULT
-    : BALL_NORMAL_SPEED;
+  // к удару: выбирается один множитель, встречный удар важнее сильного.
+  let mult = 1;
+  if (counter) mult = COUNTER_MULT;
+  else if (back && options.serve) mult = BACK_SERVE_MULT;
+  else if (strong || ball.strong) mult = STRONG_HIT_MULT;
+  const speed = BALL_NORMAL_SPEED * mult;
 
-  // Направление удара задаётся горизонтальным движением игрока.
-  const dir = Math.sign(p.vx);
+  // Повышенная скорость сильного удара держится до касания соперника.
+  if (strong) {
+    ball.strong = true;
+    ball.strongSide = side;
+  }
+
+  // Направление удара задаётся горизонтальным движением игрока. Удар
+  // затылком по неподвижному мячу всегда уходит к своей боковой стене.
+  const dir = back && options.serve ? -toNet : Math.sign(p.vx);
   if (dir === 0) {
     // Игрок стоит на месте — мяч уходит вертикально вверх.
     ball.vx = 0;
     ball.vy = -speed;
-    return 'hit';
+    return { type: 'hit', back, strong };
   }
   // Точка касания лишь слегка модулирует угол возвышения: удар по мячу
   // впереди себя — положе, по мячу позади себя — круче.
   const angle = (HIT_ANGLE - HIT_SPREAD * nx * dir) * (Math.PI / 180);
   ball.vx = Math.cos(angle) * speed * dir;
   ball.vy = -Math.sin(angle) * speed;
-  return 'hit';
+  return { type: 'hit', back, strong };
 }
 
 /**
@@ -351,7 +413,7 @@ function scorePoint(game, side) {
   game.score[side] += 1;
   const { left, right } = game.score;
   const diff = Math.abs(left - right);
-  const { WIN_SCORE, WIN_DIFF } = game.params;
+  const { WIN_SCORE, WIN_DIFF, COURT_H } = game.params;
   if ((left >= WIN_SCORE || right >= WIN_SCORE) && diff >= WIN_DIFF) {
     game.phase = 'over';
     game.winner = left > right ? 'left' : 'right';
@@ -361,9 +423,24 @@ function scorePoint(game, side) {
     game.serveSide = side === 'left' ? 'right' : 'left';
     placeServe(game);
   }
+  // Игроки встают на землю. Иначе проигравший, оставшийся в прыжке, коснётся
+  // подвешенного мяча головой в том же кадре, розыгрыш начнётся заново, и
+  // счёт уйдёт на несколько очков подряд без ввода игрока.
+  for (const player of [game.players.left, game.players.right]) {
+    player.y = COURT_H;
+    player.vy = 0;
+    // Зажатая с этого момента клавиша прыжка игнорируется до отпускания.
+    player.jumpLock = true;
+  }
   // Новый розыгрыш — счётчики касаний обеих сторон с нуля.
   game.touches.left = 0;
   game.touches.right = 0;
+  // Повышенная скорость сильного удара и текущий контакт головы с мячом
+  // действуют до конца очка.
+  game.ball.strong = false;
+  game.ball.strongSide = null;
+  game.headContact.left.active = false;
+  game.headContact.right.active = false;
 }
 
 /**
@@ -553,10 +630,12 @@ function simulate(game, dtBall, inputs, speeds) {
   collideNet(ball, game.params);
 
   // Удар головой — касание стороны; на четвёртом касании очко уходит сопернику.
-  if (collideHead(ball, game.players.left, game.params) === 'hit'
-    && registerTouch(game, 'left')) return;
-  if (collideHead(ball, game.players.right, game.params) === 'hit'
-    && registerTouch(game, 'right')) return;
+  const leftHit = collideHead(ball, game.players.left, 'left', game.params,
+    game.headContact.left);
+  if (leftHit !== null && leftHit.type === 'hit' && registerTouch(game, 'left')) return;
+  const rightHit = collideHead(ball, game.players.right, 'right', game.params,
+    game.headContact.right);
+  if (rightHit !== null && rightHit.type === 'hit' && registerTouch(game, 'right')) return;
 
   // Мяч перелетел через сетку — счётчики касаний обеих сторон обнуляются.
   const halfAfter = ball.x < COURT_W / 2 ? 'left' : 'right';
@@ -581,12 +660,13 @@ function serveStep(game, dtPlayer, inputs, speeds) {
   // Автозапуска нет: розыгрыш начинается только касанием головы
   // подающего. Коллизия активна всегда — голова не проходит сквозь
   // подвешенный мяч, прыжок под него выполняет подачу.
-  const server = game.serveSide === 'left' ? game.players.left : game.players.right;
-  const contact = collideHead(game.ball, server, game.params);
+  const side = game.serveSide;
+  const contact = collideHead(game.ball, game.players[side], side, game.params,
+    game.headContact[side], { serve: true });
   if (contact === null) return;
   game.phase = 'rally';
   // Удар подачи — первое касание подающей стороны.
-  if (contact === 'hit') registerTouch(game, game.serveSide);
+  if (contact.type === 'hit') registerTouch(game, side);
 }
 
 const IDLE_INPUT = { left: false, right: false, jump: false };
@@ -600,8 +680,13 @@ function resolveInputs(game, inputLeft, inputRight, dt = 0) {
   const left = inputLeft ?? IDLE_INPUT;
   const right = inputRight ?? IDLE_INPUT;
   if (game.mode === 'vs-human') return { left, right };
-  const ai = decideAiInput(game, aiSide(game), dt);
-  return game.humanSide === 'left' ? { left, right: ai } : { left: ai, right };
+  const ai = aiSide(game);
+  // У ИИ нет зажатых клавиш, поэтому блокировка прыжка после сброса к нему
+  // не относится: иначе он мог бы бесконечно стоять в точке отталкивания,
+  // подавая команду прыжка и не имея возможности её «отпустить».
+  game.players[ai].jumpLock = false;
+  const input = decideAiInput(game, ai, dt);
+  return game.humanSide === 'left' ? { left, right: input } : { left: input, right };
 }
 
 /** Скорости движения сторон: у ИИ — AI_SPEED, у людей — PLAYER_SPEED. */

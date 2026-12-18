@@ -52,10 +52,11 @@ function rallyWithBall(overrides = {}) {
   return game;
 }
 
-/** Скорость мяча соответствует удару головой (средняя или увеличенная). */
+/** Скорость мяча соответствует удару головой (обычный, встречный, сильный). */
 function isHitSpeed(speed) {
-  return Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6
-    || Math.abs(speed - P.BALL_NORMAL_SPEED * P.COUNTER_MULT) < 1e-6;
+  return [1, P.COUNTER_MULT, P.STRONG_HIT_MULT].some(
+    (mult) => Math.abs(speed - P.BALL_NORMAL_SPEED * mult) < 1e-6,
+  );
 }
 
 test('createGame возвращает корректное начальное состояние партии', () => {
@@ -119,6 +120,9 @@ test('подача после очка ждёт удара проигравше�
 
 test('удар головой запускает первую подачу', () => {
   const g = createGame(2, {}, { humanSide: 'left' });
+  // Игрок встаёт точно под мячом: со стартовой позиции (на 2 px ближе к
+  // сетке, чем мяч) прыжок пришёлся бы затылком.
+  g.players.left.x = g.ball.x;
   const jump = { left: false, right: false, jump: true };
   let steps = 0;
 
@@ -128,18 +132,22 @@ test('удар головой запускает первую подачу', () 
   }
   assert.equal(g.phase, 'rally', 'удар головой запустил розыгрыш');
   assert.ok(steps < 200, 'подвешенный мяч достижим прыжком');
-  // Мяч пришёл в движение со средней скоростью (удар по мячу без полёта
-  // не считается встречным).
+  // Мяч на подаче неподвижен, поэтому сильного удара нет: подача уходит
+  // со средней скоростью (направление зависит от движения игрока).
   const speed = Math.hypot(g.ball.vx, g.ball.vy);
   assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6,
-    'скорость подачи равна средней константе');
+    'скорость подачи равна средней');
 });
 
 test('прыжок подающего после очка выполняет подачу', () => {
   // Мяч упал на половине левого — подача остаётся у левого игрока.
   const g = rallyWithBall({ x: P.COURT_W / 4, y: P.COURT_H - P.BALL_R + 1, vx: 0, vy: 0 });
   step(g, P.SUBSTEP, IDLE, IDLE);
+  assert.equal(g.phase, 'serve', 'очко разыграно, мяч подвешен');
 
+  // После сброса зажатая с момента очка клавиша игнорируется: сначала
+  // отпускаем её, потом нажимаем снова.
+  step(g, P.SUBSTEP, IDLE, IDLE);
   const jump = { left: false, right: false, jump: true };
   let steps = 0;
   while (g.phase === 'serve' && steps < 300) {
@@ -496,6 +504,83 @@ test('мяч упал на половине левого — очко право
   step(g, P.SUBSTEP, IDLE, IDLE);
   assert.equal(g.score.right, 1, 'правый игрок получил очко');
   assert.equal(g.serveSide, 'left', 'подаёт проигравший очко');
+});
+
+// ==== Сброс после разыгранного очка ====
+
+test('очко проиграно в прыжке: игроки встают на землю, счёт растёт на 1', () => {
+  const g = rallyWithBall({ x: serveX('left'), y: P.COURT_H - P.BALL_R + 1, vx: 0, vy: 0 });
+  // Проигравший в прыжке под точкой подачи: без сброса его голова касалась
+  // подвешенного мяча в том же кадре и розыгрыш начинался заново.
+  g.players.left.x = serveX('left');
+  g.players.left.y = P.COURT_H - 60;
+  g.players.left.vy = -200;
+
+  step(g, P.SUBSTEP, IDLE, IDLE);
+
+  assert.deepEqual(g.score, { left: 0, right: 1 }, 'начислено ровно одно очко');
+  assert.equal(g.phase, 'serve', 'розыгрыш не начался заново');
+  assert.equal(g.players.left.y, P.COURT_H, 'проигравший стоит на земле');
+  assert.equal(g.players.left.vy, 0, 'вертикальная скорость сброшена');
+  assert.equal(g.players.right.y, P.COURT_H, 'второй игрок тоже на земле');
+  assert.equal(g.ball.x, serveX('left'), 'мяч в точке подачи проигравшего');
+  assert.equal(g.ball.y, hoverY(), 'мяч подвешен над головой');
+});
+
+test('очко на четвёртом касании в прыжке: игроки встают на землю', () => {
+  const g = rallyWithoutAi({
+    x: serveX('left'), y: STAND_CONTACT_Y + 2, vx: 0, vy: 100,
+  });
+  g.touches.left = 3;
+  // Игрок в прыжке под точкой подачи: четвёртое касание проигрывает очко.
+  g.players.left.x = serveX('left');
+  g.players.left.y = P.COURT_H - 60;
+  g.players.left.vy = -200;
+  g.ball.y = g.players.left.y - P.BODY_H - P.HEAD_R - P.HEAD_R - P.BALL_R + 2;
+
+  step(g, P.SUBSTEP, IDLE, IDLE);
+
+  assert.deepEqual(g.score, { left: 0, right: 1 }, 'очко получает соперник');
+  assert.equal(g.phase, 'serve', 'розыгрыш не начался заново');
+  assert.equal(g.players.left.y, P.COURT_H, 'проигравший стоит на земле');
+  assert.equal(g.players.left.vy, 0, 'вертикальная скорость сброшена');
+});
+
+test('нет мгновенной переподачи: без ввода второе очко не начисляется', () => {
+  const g = rallyWithBall({ x: serveX('left'), y: P.COURT_H - P.BALL_R + 1, vx: 0, vy: 0 });
+  g.players.left.x = serveX('left');
+  g.players.left.y = P.COURT_H - 60;
+  g.players.left.vy = -200;
+
+  // Целый кадр, а не один подшаг: раньше переподача случалась внутри кадра.
+  step(g, 1 / 30, IDLE, IDLE);
+  assert.deepEqual(g.score, { left: 0, right: 1 }, 'за кадр начислено одно очко');
+
+  for (let i = 0; i < 240; i++) {
+    step(g, 1 / 30, IDLE, IDLE);
+  }
+  assert.deepEqual(g.score, { left: 0, right: 1 }, 'без ввода второе очко не начислено');
+  assert.equal(g.phase, 'serve', 'розыгрыш так и не начался');
+});
+
+test('зажатая клавиша прыжка после сброса не даёт прыжка', () => {
+  const g = rallyWithBall({ x: serveX('left'), y: P.COURT_H - P.BALL_R + 1, vx: 0, vy: 0 });
+  const jump = { left: false, right: false, jump: true };
+
+  // Очко начислено, клавиша прыжка зажата с этого момента.
+  step(g, P.SUBSTEP, jump, IDLE);
+  assert.equal(g.score.right, 1, 'очко начислено');
+
+  for (let i = 0; i < 120; i++) {
+    step(g, P.SUBSTEP, jump, IDLE);
+  }
+  assert.equal(g.players.left.y, P.COURT_H, 'игрок не прыгает, пока клавиша зажата');
+  assert.equal(g.phase, 'serve', 'случайной подачи не произошло');
+
+  // Клавишу отпустили и нажали снова — прыжок выполняется.
+  step(g, P.SUBSTEP, IDLE, IDLE);
+  step(g, P.SUBSTEP, jump, IDLE);
+  assert.ok(g.players.left.y < P.COURT_H, 'после отпускания прыжок выполняется');
 });
 
 test('победа при счёте 11:9', () => {
@@ -870,6 +955,374 @@ test('касание без удара не считается', () => {
   assert.ok(g.ball.vy < 0, 'мяч продолжает уходить вверх');
 });
 
+// ==== Задняя часть головы и одно физическое касание ====
+
+/** Подача левой стороны в режиме «человек против человека». */
+function serveWithoutAi(overrides = {}) {
+  return createGame(2026, { GAME_SPEED: 1, ...overrides }, { mode: 'vs-human' });
+}
+
+test('мяч точно над головой — переднее касание: подача уходит вверх, а не в стену', () => {
+  const g = serveWithoutAi();
+  g.players.left.x = g.ball.x; // игрок стоит точно под мячом
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.phase === 'serve' && steps < 200) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.phase, 'rally', 'удар подачи запустил розыгрыш');
+  assert.equal(g.ball.vx, 0, 'игрок стоит на месте — мяч уходит вертикально вверх');
+  assert.ok(g.ball.vy < 0, 'мяч летит вверх');
+});
+
+test('мяч перед головой: подача уходит к сетке', () => {
+  const g = serveWithoutAi();
+  g.players.left.x = g.ball.x - 80; // со стороны стены: мяч окажется перед головой
+  const run = { left: false, right: true, jump: true };
+
+  let steps = 0;
+  while (g.phase === 'serve' && steps < 200) {
+    step(g, P.SUBSTEP, run, IDLE);
+    steps++;
+  }
+  assert.equal(g.phase, 'rally', 'удар подачи запустил розыгрыш');
+  assert.ok(g.ball.vx > 0, 'мяч уходит к сетке');
+});
+
+test('мяч отскочил от своей стены в затылок: обычный удар, очка нет', () => {
+  // Мяч летит от своей стены в затылок быстрее, чем игрок уходит от него.
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4 - (P.HEAD_R + P.BALL_R) - 4,
+    y: HEAD_Y,
+    vx: 600,
+    vy: 0,
+  });
+  const run = { left: false, right: true, jump: false };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 60) {
+    step(g, P.SUBSTEP, run, IDLE);
+    steps++;
+  }
+  assert.equal(g.touches.left, 1, 'касание затылка считается касанием');
+  assert.deepEqual(g.score, { left: 0, right: 0 }, 'очко не начислено');
+  assert.equal(g.phase, 'rally', 'розыгрыш продолжается');
+  assert.ok(g.ball.vx > 0, 'мяч отбит по обычным правилам — к сетке');
+  assert.ok(isHitSpeed(Math.hypot(g.ball.vx, g.ball.vy)), 'скорость обычного удара');
+});
+
+test('подача затылком: мяч уходит к своей стене с повышенной скоростью', () => {
+  const g = serveWithoutAi();
+  g.players.left.x = g.ball.x + 40; // со стороны сетки: мяч окажется за головой
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.phase === 'serve' && steps < 200) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.phase, 'rally', 'удар затылком запускает розыгрыш');
+  assert.ok(g.ball.vx < 0, 'мяч уходит к своей боковой стене');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED * P.BACK_SERVE_MULT) < 1e-6,
+    'скорость удара затылком по неподвижному мячу');
+  assert.equal(g.touches.left, 1, 'удар подачи — первое касание');
+  assert.deepEqual(g.score, { left: 0, right: 0 }, 'очко не начислено');
+});
+
+test('подача затылком не проигрывает очко: мяч не летит через сетку', () => {
+  const g = serveWithoutAi();
+  g.players.left.x = g.ball.x + 40;
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.phase === 'serve' && steps < 200) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.deepEqual(g.score, { left: 0, right: 0 }, 'в момент удара очко не начислено');
+
+  let crossed = false;
+  let t = 0;
+  while (g.phase === 'rally' && t < 10) {
+    step(g, P.SUBSTEP, IDLE, IDLE);
+    if (g.ball.x > P.COURT_W / 2) crossed = true;
+    t += P.SUBSTEP;
+  }
+  assert.equal(crossed, false, 'мяч отскочил от стены и не перелетел сетку');
+  assert.equal(g.score.right, 1, 'очко начислено только по касанию пола');
+  assert.equal(g.phase, 'serve', 'розыгрыш окончен');
+});
+
+test('подача затылком при движении к сетке: мяч всё равно уходит к своей стене', () => {
+  // При стандартной высоте подвешивания бегущий к сетке игрок не успевает
+  // коснуться мяча затылком: голова уходит от мяча быстрее, чем поднимается
+  // к нему. Поэтому направление проверяется на опущенной точке подачи.
+  const g = serveWithoutAi({ HOVER_GAP: -40 });
+  g.players.left.x = g.ball.x + 30;
+  const run = { left: false, right: true, jump: true };
+
+  let steps = 0;
+  while (g.phase === 'serve' && steps < 200) {
+    step(g, P.SUBSTEP, run, IDLE);
+    steps++;
+  }
+  assert.equal(g.phase, 'rally', 'розыгрыш начался');
+  assert.ok(g.ball.vx < 0, 'мяч уходит к своей стене, хотя игрок бежит к сетке');
+});
+
+test('голова догоняет мяч: одно физическое касание — одно событие', () => {
+  // Мяч перед головой летит медленнее игрока: удар отправляет мяч к сетке,
+  // голова его догоняет, и раньше в соседнем подшаге фиксировался второй удар.
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4 + (P.HEAD_R + P.BALL_R) + 4,
+    y: HEAD_Y,
+    vx: 100,
+    vy: 0,
+  });
+  const run = { left: false, right: true, jump: false };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 60) {
+    step(g, P.SUBSTEP, run, IDLE);
+    steps++;
+  }
+  assert.equal(g.touches.left, 1, 'удар зафиксирован');
+  const vx = g.ball.vx;
+
+  for (let i = 0; i < 10; i++) {
+    step(g, P.SUBSTEP, run, IDLE);
+  }
+  assert.equal(g.touches.left, 1, 'пока мяч не отделился, счётчик не растёт');
+  assert.equal(g.ball.vx, vx, 'горизонтальная скорость повторным контактом не пересчитывается');
+});
+
+test('мяч отделился от головы и вернулся: это новое касание', () => {
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4, y: STAND_CONTACT_Y + 2, vx: 0, vy: 100,
+  });
+
+  let t = 0;
+  while (g.phase === 'rally' && g.touches.left < 2 && t < 20) {
+    step(g, P.SUBSTEP, IDLE, IDLE);
+    t += P.SUBSTEP;
+  }
+  assert.equal(g.touches.left, 2, 'второе касание после разделения фигур считается');
+});
+
+// ==== Сильный удар ====
+
+/** Скорость мяча после сильного удара. */
+const STRONG_SPEED = P.BALL_NORMAL_SPEED * P.STRONG_HIT_MULT;
+/** Подъём, ниже которого удар на подъёме считается сильным. */
+const STRONG_LIMIT = (P.STRONG_HEIGHT_FRACTION * P.JUMP_SPEED * P.JUMP_SPEED)
+  / (2 * P.GRAVITY);
+
+/**
+ * Подача с разбегом, начатым через delay секунд после прыжка: игрок прыгает
+ * на месте у стены и только потом бежит к мячу.
+ */
+function serveWithDelayedRun(delay) {
+  const g = serveWithoutAi();
+  g.players.left.x = ZONE_LEFT.minX;
+  let i = 0;
+  while (g.phase === 'serve' && i < 900) {
+    step(g, P.SUBSTEP, {
+      left: false,
+      right: i * P.SUBSTEP >= delay,
+      jump: i === 0,
+    }, IDLE);
+    i++;
+  }
+  return g;
+}
+
+test('подача сразу после прыжка по неподвижному мячу — обычный удар', () => {
+  // Сильный удар бывает только по движущемуся мячу: подвешенный мяч
+  // неподвижен, поэтому даже удар на подъёме сразу после прыжка — обычный.
+  const g = serveWithoutAi();
+  g.players.left.x = g.ball.x;
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.phase === 'serve' && steps < 200) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.phase, 'rally', 'розыгрыш начался');
+  const p = g.players.left;
+  assert.ok(p.vy < 0, 'касание на подъёме');
+  assert.ok(P.COURT_H - p.y <= STRONG_LIMIT, 'игрок ниже порога сильного удара');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6,
+    'мяч уходит со средней скоростью');
+  assert.equal(g.ball.strong, false, 'флаг сильного удара не ставится');
+});
+
+test('подача на излёте — обычный удар', () => {
+  const g = serveWithDelayedRun(P.JUMP_SPEED / P.GRAVITY); // разбег после вершины
+  assert.equal(g.phase, 'rally', 'розыгрыш начался');
+  assert.ok(g.players.left.vy > 0, 'контакт на излёте');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6, 'мяч уходит со средней скоростью');
+});
+
+test('подача высоко на подъёме — обычный удар', () => {
+  const g = serveWithDelayedRun(0.1);
+  assert.equal(g.phase, 'rally', 'розыгрыш начался');
+  const p = g.players.left;
+  assert.ok(p.vy < 0, 'контакт на подъёме');
+  assert.ok(P.COURT_H - p.y > STRONG_LIMIT, 'игрок уже выше порога');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6, 'мяч уходит со средней скоростью');
+});
+
+test('удар в розыгрыше сразу после прыжка — сильный удар', () => {
+  // Мяч поднимается медленнее головы: игрок догоняет его на подъёме.
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4, y: HEAD_Y - 100, vx: 0, vy: -500,
+  });
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 60) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.touches.left, 1, 'удар зафиксирован');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - STRONG_SPEED) < 1e-6, 'мяч уходит с повышенной скоростью');
+});
+
+test('удар в розыгрыше с земли — обычный удар', () => {
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4, y: STAND_CONTACT_Y + 2, vx: 0, vy: 100,
+  });
+
+  step(g, P.SUBSTEP, IDLE, IDLE);
+  assert.equal(g.touches.left, 1, 'удар зафиксирован');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6, 'мяч уходит со средней скоростью');
+});
+
+test('удар в вершине прыжка — обычный удар', () => {
+  // Мяч встречается с головой у самой вершины прыжка.
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4, y: 135, vx: 0, vy: -300,
+  });
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 200) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.touches.left, 1, 'удар зафиксирован');
+  assert.ok(P.COURT_H - g.players.left.y > STRONG_LIMIT, 'игрок выше порога');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6, 'мяч уходит со средней скоростью');
+});
+
+test('скорость сильного удара не накапливается', () => {
+  // Мяч уже летит с повышенной скоростью: сильный удар не умножает её.
+  const angle = (25 * Math.PI) / 180;
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4 + 100,
+    y: HEAD_Y - 70,
+    vx: -STRONG_SPEED * Math.cos(angle),
+    vy: -STRONG_SPEED * Math.sin(angle),
+  });
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 60) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.touches.left, 1, 'удар зафиксирован');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - STRONG_SPEED) < 1e-6,
+    'исходящая скорость равна повышенной и не превосходит её');
+});
+
+test('своё касание не сбрасывает скорость сильного удара', () => {
+  // Сильный удар на подъёме, затем мяч падает на того же игрока.
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4, y: HEAD_Y - 100, vx: 0, vy: -500,
+  });
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 60) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.ball.strong, true, 'мяч летит с повышенной скоростью');
+
+  steps = 0;
+  while (g.touches.left < 2 && g.phase === 'rally' && steps < 600) {
+    step(g, P.SUBSTEP, IDLE, IDLE);
+    steps++;
+  }
+  assert.equal(g.touches.left, 2, 'сторона коснулась мяча повторно');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - STRONG_SPEED) < 1e-6,
+    'повторное касание своей стороны сохраняет повышенную скорость');
+});
+
+test('касание соперника завершает действие сильного удара', () => {
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4, y: HEAD_Y - 100, vx: 0, vy: -500,
+  });
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 60) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.ball.strong, true, 'мяч летит с повышенной скоростью');
+
+  // Мяч приходит на половину соперника и падает на стоящего правого игрока.
+  g.players.right.x = (P.COURT_W * 3) / 4;
+  Object.assign(g.ball, {
+    x: g.players.right.x, y: STAND_CONTACT_Y + 2, vx: 0, vy: 100,
+  });
+  step(g, P.SUBSTEP, IDLE, IDLE);
+
+  assert.equal(g.ball.strong, false, 'касание соперника сняло повышенную скорость');
+  const speed = Math.hypot(g.ball.vx, g.ball.vy);
+  assert.ok(Math.abs(speed - P.BALL_NORMAL_SPEED) < 1e-6,
+    'скорость определяется ударом соперника');
+});
+
+test('конец очка обнуляет скорость сильного удара', () => {
+  const g = rallyWithoutAi({
+    x: P.COURT_W / 4, y: HEAD_Y - 100, vx: 0, vy: -500,
+  });
+  const jump = { left: false, right: false, jump: true };
+
+  let steps = 0;
+  while (g.touches.left === 0 && steps < 60) {
+    step(g, P.SUBSTEP, jump, IDLE);
+    steps++;
+  }
+  assert.equal(g.ball.strong, true, 'мяч летит с повышенной скоростью');
+
+  // Мяч падает на пол половины соперника — очко разыграно.
+  Object.assign(g.ball, {
+    x: (P.COURT_W * 3) / 4, y: P.COURT_H - P.BALL_R + 1, vx: 0, vy: 0,
+  });
+  step(g, P.SUBSTEP, IDLE, IDLE);
+
+  assert.equal(g.phase, 'serve', 'очко разыграно');
+  assert.equal(g.ball.strong, false, 'повышенная скорость снята');
+  assert.equal(g.ball.vx, 0, 'мяч подвешен с нулевой скоростью');
+  assert.equal(g.ball.vy, 0, 'мяч подвешен с нулевой скоростью');
+});
+
 // ==== Режимы партии ====
 
 test('режим и сторона человека задаются при создании партии', () => {
@@ -1198,7 +1651,8 @@ test('настройки не меняют размеры фигур, скоро
     settings: { halfWidth: 600, courtHeight: 900, netHeight: 400, speed: 2 },
   });
   const untouched = ['NET_W', 'BODY_H', 'HEAD_R', 'BALL_R', 'GRAVITY', 'PLAYER_SPEED',
-    'JUMP_SPEED', 'AI_SPEED', 'BALL_NORMAL_SPEED', 'COUNTER_MULT', 'HIT_ANGLE',
+    'JUMP_SPEED', 'AI_SPEED', 'BALL_NORMAL_SPEED', 'COUNTER_MULT', 'STRONG_HIT_MULT',
+    'BACK_SERVE_MULT', 'STRONG_HEIGHT_FRACTION', 'CONTACT_GAP', 'HIT_ANGLE',
     'HIT_SPREAD', 'HOVER_GAP', 'WIN_SCORE', 'WIN_DIFF', 'MAX_TOUCHES', 'SUBSTEP'];
   for (const key of untouched) {
     assert.equal(g.params[key], P[key], `константа ${key} не изменилась`);
