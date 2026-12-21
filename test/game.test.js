@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   createGame, step, decideAiInput, PARAMS,
   DEFAULT_SETTINGS, SETTINGS_LIMITS, normalizeSettings, maxNetHeight,
+  LANGUAGES, DEFAULT_LANGUAGE, TEXTS, normalizeLanguage, translate, resultText,
 } from '../src/game.js';
 
 const P = PARAMS;
@@ -2293,4 +2294,110 @@ test('скорость игрока ИИ равна AI_SPEED на всех ск�
     assert.ok(Math.abs(shift - P.AI_SPEED * dt) < 1e-9,
       `ИИ прошёл AI_SPEED × dt за кадр (${speed}x): ${shift.toFixed(3)}`);
   }
+});
+
+// ==== Язык интерфейса ====
+
+test('поддерживаются русский и английский языки', () => {
+  assert.deepEqual([...LANGUAGES], ['ru', 'en']);
+});
+
+test('язык по умолчанию — русский', () => {
+  assert.equal(DEFAULT_LANGUAGE, 'ru');
+  assert.ok(LANGUAGES.includes(DEFAULT_LANGUAGE), 'язык по умолчанию поддерживается');
+});
+
+test('в словаре есть все тексты на обоих языках', () => {
+  const keys = Object.keys(TEXTS);
+  assert.ok(keys.length > 0, 'словарь не пуст');
+  for (const key of keys) {
+    for (const lang of LANGUAGES) {
+      const text = TEXTS[key][lang];
+      assert.equal(typeof text, 'string', `текст ${key} (${lang}) — строка`);
+      assert.ok(text.trim() !== '', `текст ${key} (${lang}) не пустой`);
+    }
+    assert.deepEqual(
+      Object.keys(TEXTS[key]).sort(), [...LANGUAGES].sort(),
+      `у ключа ${key} есть переводы на все языки`,
+    );
+  }
+});
+
+test('словарь заморожен', () => {
+  assert.ok(Object.isFrozen(TEXTS));
+  assert.ok(Object.isFrozen(TEXTS.title));
+});
+
+test('normalizeLanguage: поддерживаемый язык сохраняется', () => {
+  assert.equal(normalizeLanguage('ru'), 'ru');
+  assert.equal(normalizeLanguage('en'), 'en');
+});
+
+test('normalizeLanguage: неизвестное значение даёт русский', () => {
+  for (const raw of [undefined, null, '', 'EN', 'de', 42, {}, []]) {
+    assert.equal(normalizeLanguage(raw), 'ru', `значение ${JSON.stringify(raw)}`);
+  }
+});
+
+test('translate: текст на выбранном языке', () => {
+  assert.equal(translate('ru', 'title'), 'Волейбол');
+  assert.equal(translate('en', 'title'), 'Volleyball');
+  assert.equal(translate('ru', 'startButton'), 'Начать партию');
+  assert.equal(translate('en', 'startButton'), 'Start match');
+});
+
+test('translate: неизвестный язык даёт русский текст', () => {
+  for (const lang of [undefined, null, '', 'de', 42]) {
+    assert.equal(translate(lang, 'title'), 'Волейбол', `язык ${JSON.stringify(lang)}`);
+  }
+});
+
+test('translate: неизвестный ключ возвращает сам ключ', () => {
+  assert.equal(translate('ru', 'no-such-key'), 'no-such-key');
+  assert.equal(translate('en', 'no-such-key'), 'no-such-key');
+});
+
+test('translate: каждый ключ словаря переводится на оба языка', () => {
+  for (const key of Object.keys(TEXTS)) {
+    for (const lang of LANGUAGES) {
+      assert.equal(translate(lang, key), TEXTS[key][lang], `ключ ${key} (${lang})`);
+    }
+  }
+});
+
+test('resultText: итог партии на русском', () => {
+  assert.equal(
+    resultText('ru', 'left', { left: 11, right: 7 }),
+    'Победил левый игрок. Счёт 11 : 7.',
+  );
+  assert.equal(
+    resultText('ru', 'right', { left: 9, right: 11 }),
+    'Победил правый игрок. Счёт 9 : 11.',
+  );
+});
+
+test('resultText: итог партии на английском', () => {
+  assert.equal(
+    resultText('en', 'left', { left: 11, right: 7 }),
+    'Left player won. Score 11 : 7.',
+  );
+  assert.equal(
+    resultText('en', 'right', { left: 9, right: 11 }),
+    'Right player won. Score 9 : 11.',
+  );
+});
+
+test('resultText: счёт подставляется из аргумента', () => {
+  const score = { left: 13, right: 11 };
+  assert.ok(resultText('ru', 'left', score).includes('13 : 11'));
+  assert.ok(resultText('en', 'left', score).includes('13 : 11'));
+  // Счёт не меняется от языка и не берётся из состояния партии.
+  assert.deepEqual(score, { left: 13, right: 11 });
+});
+
+test('resultText: неизвестный язык даёт русский текст', () => {
+  assert.equal(
+    resultText('de', 'left', { left: 11, right: 7 }),
+    'Победил левый игрок. Счёт 11 : 7.',
+  );
 });

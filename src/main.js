@@ -3,6 +3,7 @@
 import {
   PARAMS, createGame, step, DEFAULT_SETTINGS, SETTINGS_LIMITS,
   normalizeSettings, maxNetHeight,
+  DEFAULT_LANGUAGE, normalizeLanguage, translate, resultText,
 } from './game.js';
 
 const canvas = document.getElementById('game');
@@ -26,6 +27,63 @@ const courtHeightInput = document.getElementById('setting-court-height');
 const netHeightInput = document.getElementById('setting-net-height');
 const resetButton = document.getElementById('reset-settings');
 
+// Срок жизни cookie — год.
+const COOKIE_MAX_AGE = 31536000; // с
+
+// ==== Язык интерфейса ====
+const languageSelect = document.getElementById('language');
+const LANGUAGE_COOKIE = 'volleyball-lang';
+
+/** Текущий язык интерфейса. */
+let language = DEFAULT_LANGUAGE;
+
+/** Читает язык из cookie; неизвестное значение или отсутствие — по умолчанию. */
+function readLanguageCookie() {
+  const prefix = `${LANGUAGE_COOKIE}=`;
+  const entry = document.cookie.split('; ').find((c) => c.startsWith(prefix));
+  if (!entry) return DEFAULT_LANGUAGE;
+  try {
+    return normalizeLanguage(decodeURIComponent(entry.slice(prefix.length)));
+  } catch {
+    return DEFAULT_LANGUAGE;
+  }
+}
+
+/** Записывает язык в cookie на год. */
+function writeLanguageCookie(lang) {
+  const value = encodeURIComponent(lang);
+  document.cookie = `${LANGUAGE_COOKIE}=${value}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
+}
+
+/**
+ * Переводит все помеченные тексты страницы и окна на выбранный язык.
+ * Значения полей, радиокнопки и состояние блока настроек не трогаются.
+ */
+function applyLanguage(lang) {
+  language = normalizeLanguage(lang);
+  for (const element of document.querySelectorAll('[data-i18n]')) {
+    element.textContent = translate(language, element.dataset.i18n);
+  }
+  document.title = translate(language, 'title');
+  document.documentElement.lang = language;
+  languageSelect.value = language;
+}
+
+/** Перерисовывает итог завершённой партии на текущем языке. */
+function renderResult() {
+  if (game.phase !== 'over') return;
+  resultEl.textContent = resultText(language, game.winner, game.score);
+}
+
+// Язык из cookie — на страницу до первого кадра отрисовки.
+applyLanguage(readLanguageCookie());
+
+languageSelect.addEventListener('change', () => {
+  writeLanguageCookie(normalizeLanguage(languageSelect.value));
+  applyLanguage(languageSelect.value);
+  renderResult();
+});
+
 // Пределы полей — из блока констант игровой логики.
 halfWidthInput.min = SETTINGS_LIMITS.halfWidth.min;
 halfWidthInput.max = SETTINGS_LIMITS.halfWidth.max;
@@ -35,7 +93,6 @@ netHeightInput.min = SETTINGS_LIMITS.netHeight.min;
 
 // ==== Настройки в cookie ====
 const SETTINGS_COOKIE = 'volleyball-settings';
-const COOKIE_MAX_AGE = 31536000; // год, с
 
 /** Читает настройки из cookie; ошибка разбора или отсутствие — по умолчанию. */
 function readSettingsCookie() {
@@ -126,8 +183,7 @@ function startGame() {
 /** Показывает итог завершённой партии и открывает окно «Новая игра». */
 function showResult() {
   running = false;
-  const who = game.winner === 'left' ? 'левый' : 'правый';
-  resultEl.textContent = `Победил ${who} игрок. Счёт ${game.score.left} : ${game.score.right}.`;
+  renderResult();
   resultEl.hidden = false;
   modal.hidden = false;
   newGameButton.hidden = true;

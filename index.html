@@ -7,11 +7,11 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <h1>Волейбол</h1>
-  <button id="new-game-button" type="button" hidden>Новая игра</button>
+  <h1 data-i18n="title">Волейбол</h1>
+  <button id="new-game-button" type="button" data-i18n="newGameButton" hidden>Новая игра</button>
   <!-- Размеры холста задаёт src/main.js из блока констант src/game.js -->
   <canvas id="game"></canvas>
-  <p class="hint">
+  <p class="hint" data-i18n="hint">
     Подача: встаньте сбоку от мяча и прыгните с разбегом к сетке — куда вы
     движетесь в момент касания, туда улетит мяч. Правый игрок: ← → и прыжок
     ↑ или Пробел. Левый игрок: A D и прыжок W. Больше трёх касаний подряд
@@ -22,54 +22,63 @@
   <!-- Окно «Новая игра»: открыто до старта партии и сразу после её завершения -->
   <div id="new-game" class="modal">
     <div class="modal__box" role="dialog" aria-modal="true" aria-labelledby="new-game-title">
-      <h2 id="new-game-title">Новая игра</h2>
+      <h2 id="new-game-title" data-i18n="modalTitle">Новая игра</h2>
       <p id="result" class="modal__result" hidden></p>
 
       <fieldset class="modal__group">
-        <legend>За кого играю</legend>
+        <legend data-i18n="sideLegend">За кого играю</legend>
         <label>
           <input type="radio" name="side" value="left" />
-          Левый игрок (зелёный)
+          <span data-i18n="sideLeft">Левый игрок (зелёный)</span>
         </label>
         <label>
           <input type="radio" name="side" value="right" checked />
-          Правый игрок (розовый)
+          <span data-i18n="sideRight">Правый игрок (розовый)</span>
         </label>
       </fieldset>
 
       <fieldset class="modal__group">
-        <legend>Противник</legend>
+        <legend data-i18n="opponentLegend">Противник</legend>
         <label>
           <input type="radio" name="opponent" value="ai" checked />
-          Компьютер
+          <span data-i18n="opponentAi">Компьютер</span>
         </label>
         <label>
           <input type="radio" name="opponent" value="human" />
-          Человек
+          <span data-i18n="opponentHuman">Человек</span>
         </label>
       </fieldset>
 
+      <!-- Выбор языка интерфейса: виден и при свёрнутом блоке настроек -->
+      <label class="lang-row">
+        <span data-i18n="language">Язык</span>
+        <select id="language">
+          <option value="ru">RU</option>
+          <option value="en">EN</option>
+        </select>
+      </label>
+
       <!-- Раскрывающийся блок настроек: по умолчанию свёрнут (нет атрибута open) -->
       <details id="settings" class="settings">
-        <summary>Настройки игры</summary>
+        <summary data-i18n="settingsSummary">Настройки игры</summary>
 
         <label class="settings__row">
-          Ширина половины поля, px
+          <span data-i18n="halfWidthLabel">Ширина половины поля, px</span>
           <input id="setting-half-width" type="number" min="300" max="600" step="1" value="400" />
         </label>
         <label class="settings__row">
-          Высота площадки, px
+          <span data-i18n="courtHeightLabel">Высота площадки, px</span>
           <input id="setting-court-height" type="number" min="500" max="900" step="1" value="600" />
         </label>
         <label class="settings__row">
-          Высота сетки, px
+          <span data-i18n="netHeightLabel">Высота сетки, px</span>
           <input id="setting-net-height" type="number" min="150" max="400" step="1" value="350" />
         </label>
 
-        <button id="reset-settings" type="button">Сбросить по умолчанию</button>
+        <button id="reset-settings" type="button" data-i18n="resetButton">Сбросить по умолчанию</button>
       </details>
 
-      <button id="start" type="button">Начать партию</button>
+      <button id="start" type="button" data-i18n="startButton">Начать партию</button>
     </div>
   </div>
 

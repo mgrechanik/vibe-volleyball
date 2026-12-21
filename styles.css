@@ -110,6 +110,23 @@ canvas {
   cursor: pointer;
 }
 
+/* Строка выбора языка: вне блока настроек, видна и при свёрнутом блоке. */
+.lang-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lang-row select {
+  padding: 4px 6px;
+  border: 1px solid #45475a;
+  border-radius: 4px;
+  background: #11111b;
+  color: inherit;
+  font: inherit;
+}
+
 /* Раскрывающийся блок «Настройки игры» (свёрнут по умолчанию). */
 .settings {
   padding: 8px 12px;

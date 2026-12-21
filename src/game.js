@@ -732,3 +732,105 @@ export function step(game, dt, inputLeft, inputRight) {
   }
   return game;
 }
+
+// ==== ЯЗЫК ИНТЕРФЕЙСА ====
+// Тексты страницы и окна «Новая игра» на двух языках. Словарь и функции —
+// чистые, без DOM: разметка помечает тексты ключами (data-i18n), а
+// src/main.js подставляет переводы и хранит выбранный язык в cookie.
+
+/** Поддерживаемые языки интерфейса. */
+export const LANGUAGES = Object.freeze(['ru', 'en']);
+
+/** Язык по умолчанию — русский. */
+export const DEFAULT_LANGUAGE = 'ru';
+
+/** Тексты интерфейса: ключ → переводы на поддерживаемые языки. */
+export const TEXTS = Object.freeze({
+  title: Object.freeze({ ru: 'Волейбол', en: 'Volleyball' }),
+  newGameButton: Object.freeze({ ru: 'Новая игра', en: 'New game' }),
+  hint: Object.freeze({
+    ru: 'Подача: встаньте сбоку от мяча и прыгните с разбегом к сетке — куда вы'
+      + ' движетесь в момент касания, туда улетит мяч. Правый игрок: ← → и прыжок'
+      + ' ↑ или Пробел. Левый игрок: A D и прыжок W. Больше трёх касаний подряд'
+      + ' без передачи мяча сопернику — проигрыш очка. Партия до 11 очков с разницей'
+      + ' минимум в 2.',
+    en: 'Serve: stand beside the ball and jump with a run-up toward the net — the'
+      + ' ball flies the way you are moving at the moment of contact. Right'
+      + ' player: ← → and jump ↑ or Space. Left player: A D and jump W. More than'
+      + ' three touches in a row without sending the ball to the opponent loses'
+      + ' the point. Game to 11 points with a minimum lead of 2.',
+  }),
+  modalTitle: Object.freeze({ ru: 'Новая игра', en: 'New game' }),
+  language: Object.freeze({ ru: 'Язык', en: 'Language' }),
+  sideLegend: Object.freeze({ ru: 'За кого играю', en: 'I play as' }),
+  sideLeft: Object.freeze({ ru: 'Левый игрок (зелёный)', en: 'Left player (green)' }),
+  sideRight: Object.freeze({ ru: 'Правый игрок (розовый)', en: 'Right player (pink)' }),
+  opponentLegend: Object.freeze({ ru: 'Противник', en: 'Opponent' }),
+  opponentAi: Object.freeze({ ru: 'Компьютер', en: 'Computer' }),
+  opponentHuman: Object.freeze({ ru: 'Человек', en: 'Human' }),
+  settingsSummary: Object.freeze({ ru: 'Настройки игры', en: 'Game settings' }),
+  halfWidthLabel: Object.freeze({
+    ru: 'Ширина половины поля, px', en: 'Half court width, px',
+  }),
+  courtHeightLabel: Object.freeze({
+    ru: 'Высота площадки, px', en: 'Court height, px',
+  }),
+  netHeightLabel: Object.freeze({ ru: 'Высота сетки, px', en: 'Net height, px' }),
+  resetButton: Object.freeze({
+    ru: 'Сбросить по умолчанию', en: 'Reset to defaults',
+  }),
+  startButton: Object.freeze({ ru: 'Начать партию', en: 'Start match' }),
+});
+
+/** Тексты итога партии: сторона-победитель и шаблон строки. */
+const RESULT_TEXTS = Object.freeze({
+  ru: Object.freeze({
+    left: 'левый',
+    right: 'правый',
+    template: 'Победил {side} игрок. Счёт {left} : {right}.',
+  }),
+  en: Object.freeze({
+    left: 'Left',
+    right: 'Right',
+    template: '{side} player won. Score {left} : {right}.',
+  }),
+});
+
+/**
+ * Приводит значение языка к поддерживаемому: неизвестное, пустое и
+ * нестроковое значение — язык по умолчанию.
+ * @param {unknown} raw — сырое значение (например, из cookie).
+ * @returns {'ru' | 'en'}
+ */
+export function normalizeLanguage(raw) {
+  return typeof raw === 'string' && LANGUAGES.includes(raw) ? raw : DEFAULT_LANGUAGE;
+}
+
+/**
+ * Текст интерфейса по ключу на выбранном языке. Неизвестный язык даёт русский
+ * текст, неизвестный ключ — сам ключ.
+ * @param {unknown} lang — выбранный язык.
+ * @param {string} key — ключ словаря TEXTS.
+ * @returns {string}
+ */
+export function translate(lang, key) {
+  const entry = TEXTS[key];
+  if (entry === undefined) return String(key);
+  return entry[normalizeLanguage(lang)];
+}
+
+/**
+ * Строка итога завершённой партии на выбранном языке.
+ * @param {unknown} lang — выбранный язык.
+ * @param {'left' | 'right'} winner — сторона-победитель.
+ * @param {{left: number, right: number}} score — итоговый счёт.
+ * @returns {string}
+ */
+export function resultText(lang, winner, score) {
+  const texts = RESULT_TEXTS[normalizeLanguage(lang)];
+  const { left = 0, right = 0 } = score ?? {};
+  return texts.template
+    .replace('{side}', winner === 'left' ? texts.left : texts.right)
+    .replace('{left}', String(left))
+    .replace('{right}', String(right));
+}
